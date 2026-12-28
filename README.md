@@ -1,58 +1,62 @@
 <h1 align="center">Leiste</h1>
-<p align="center">Eine Taskleiste für Windows 11 aus flüssigem Glas.<br><em>A liquid glass taskbar for Windows 11.</em></p>
-<p align="center"><a href="https://github.com/MajinBarx/leiste/releases/latest">Herunterladen</a> · <a href="CHANGELOG.md">Was ist neu</a></p>
+<p align="center">A liquid glass taskbar for Windows 11.</p>
+<p align="center"><b>English</b> · <a href="README.de.md">Deutsch</a></p>
+<p align="center"><a href="https://github.com/MajinBarx/leiste/releases/latest">Download</a> · <a href="CHANGELOG.md">What is new</a></p>
 
-![Die Leiste](docs/images/leiste.png)
+![The bar](docs/images/bar-en.png)
 
-Leiste ersetzt Taskleiste, Startmenü, Alt+Tab und Schnelleinstellungen. Ein einzelnes Programm in Rust, ohne Browser-Technik,
-ohne Hintergrunddienst und ohne Konto.
+Leiste (German for "bar") replaces the taskbar, the Start menu, Alt+Tab and quick settings. It is a single program written in Rust,
+with no browser engine, no background service and no account.
 
-## Was Leiste kann
+## What it does
 
-- **Glas nach Geschmack:** die Looks *Klar*, *Glänzend* und *Matt*, dazu Regler für Tönung, Schatten, Rand, Glanz und Lichtbrechung.
-- **Start-Knopf zur Wahl:** Tropfen-L, Windows-Kacheln aus Glas, Punkte oder ein eigenes Bild.
-- **Ordner in der Leiste** für Apps und Dateien, der sich wie das Startmenü öffnet. Einschalten unter *Einstellungen → Leiste*.
-- **Pille in der Mitte** für Musik, Timer, Termine und Benachrichtigungen.
-- **Zwischenablage und Screenshots** mit Vorschau, Suche nach Apps, Dateien und im Web.
-- 16 Sprachen, mehrere Bildschirme.
+- **Glass the way you like it:** the looks *Clear glass*, *Glossy* and *Matte*, with sliders for tint, shadow, rim, gloss and refraction.
+- **A choice of Start buttons:** the drop, Windows tiles made of glass, dots, or your own picture.
+- **A folder on the bar** for apps and files that opens like the Start menu. Switch it on in the settings of the bar.
+- **A pill in the middle** for music, timers, appointments and notifications.
+- **Clipboard and screenshots** with previews, and a search for apps, files and the web.
+- 16 languages, several screens.
 
-![Der Ordner](docs/images/ordner.png)
+![The folder](docs/images/folder-en.png)
 
-## Installieren
+## Installing
 
-`leiste.exe` von der [neuesten Version](https://github.com/MajinBarx/leiste/releases/latest) laden. Es ist eine einzige Datei:
+Download `leiste.exe` from the [latest release](https://github.com/MajinBarx/leiste/releases/latest), double-click it and choose *Install*.
+It is one file and needs no administrator rights. *Start without installing* works too. The language follows Windows and can be changed in the settings.
+
+On the command line:
 
 ```
-leiste.exe --try        neben der Windows-Taskleiste, zum Ausprobieren
-leiste.exe              ersetzt die Taskleiste
-leiste.exe --install    legt sie mit Verknüpfung zu deinen Programmen
-leiste.exe --restore    holt die Windows-Taskleiste zurück, falls etwas schiefgeht
+leiste.exe --try        beside the Windows taskbar, to have a look
+leiste.exe --install    installs without asking
+leiste.exe --portable   starts without installing and without asking
+leiste.exe --restore    brings the Windows taskbar back if something goes wrong
 ```
 
-Die Datei ist nicht signiert, deshalb kann Windows beim ersten Start warnen. `SHA256SUMS.txt` enthält die Prüfsumme, und
-`gh attestation verify leiste.exe --repo MajinBarx/leiste` zeigt, dass die Datei aus diesem Quelltext gebaut wurde.
+The file is not signed, so Windows may warn about it the first time. `SHA256SUMS.txt` holds its checksum, and
+`gh attestation verify leiste.exe --repo MajinBarx/leiste` shows that it was built from this source.
 
-Benötigt Windows 11 (x64).
+Needs Windows 11 (x64).
 
 ## Updates
 
-Leiste fragt GitHub mehrmals am Tag nach einer neuen Version, prüft die Prüfsumme, installiert sie und startet kurz neu, nie
-während eines Spiels. Startet die neue Version nicht, kommt die alte zurück. Beides lässt sich unter *Einstellungen → Über* abschalten.
+Leiste asks GitHub for a new version several times a day, verifies the checksum, installs it and restarts for a moment, never during a
+game. If the new version does not start, the old one comes back. Both can be switched off in the settings, under *About*.
 
-## Datenschutz
+## Privacy
 
-Keine Telemetrie und kein Konto. GitHub sieht bei der Suche nach Updates nur, was es bei jedem Besucher sieht. Wetter und
-Kalender gehen erst ins Netz, wenn du sie einrichtest. Einstellungen liegen in `%LOCALAPPDATA%\Leiste`.
+No telemetry and no account. When Leiste looks for updates, GitHub sees what it sees of every visitor. Weather and calendars use the
+network only once you set them up. Settings are kept in `%LOCALAPPDATA%\Leiste`.
 
-## Selbst bauen
+## Building it yourself
 
-[Rust](https://rustup.rs) und die Visual Studio C++ Build Tools installieren, dann `cargo build --release`.
-Mehr dazu in [CONTRIBUTING.md](CONTRIBUTING.md) und [docs/DESIGN.md](docs/DESIGN.md).
+Install [Rust](https://rustup.rs) and the Visual Studio C++ Build Tools, then run `cargo build --release`.
+More in [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/DESIGN.md](docs/DESIGN.md).
 
-## Herkunft und Lizenz
+## Origin and licence
 
-Leiste ist eine veränderte Fassung von [Smooth](https://github.com/fursonek/smooth), abgezweigt von Version 0.6.0 im Dezember 2026.
-Der größte Teil der Arbeit stammt von den Smooth-Autoren. Leiste ist ein eigenes Projekt: Fehler bitte hier melden, nicht dort.
+Leiste is a modified version of [Smooth](https://github.com/fursonek/smooth), forked from version 0.6.0 in December 2026.
+Most of the work was done by the authors of Smooth. Leiste is a separate project: please report problems here, not there.
 
-GPL-3.0, siehe [LICENSE](LICENSE). Die Teile `motion`, `shapes` und `compose` stehen unter MIT oder Apache-2.0.
-Nicht mit Microsoft verbunden.
+GPL-3.0, see [LICENSE](LICENSE). The parts `motion`, `shapes` and `compose` are under MIT or Apache-2.0.
+Not connected with Microsoft.

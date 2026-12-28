@@ -380,6 +380,10 @@ impl App {
                 self.st.autostart = crate::install::autostart();
                 self.dirty |= topic::VIEW;
             }
+            Act::Setup(next) => {
+                self.next = Some(next);
+                self.quit();
+            }
             Act::LookForUpdate => self.look_for_update(),
             Act::Update => self.install_update(),
             Act::ColorPicker => {

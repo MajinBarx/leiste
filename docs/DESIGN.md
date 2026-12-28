@@ -231,6 +231,12 @@ is shown instead.
 The same text can say where a click leads. An address that anybody can open is opened; what only the sender understands is not guessed at, and the app
 comes forward instead. A message never puts a window away, as a click on the icon does.
 
+## Setting up
+
+A copy that is not the installed one begins with a window that offers to install it (`install::wanted`), unless it has been used without
+installing before or an update has just put it in place. That window is the same program with a data folder of its own, so a running
+copy goes on beside it. It installs nothing itself: it ends, and starts the program again with `--install` or `--portable`.
+
 ## Uninstalling
 
 Windows has a list of apps and a list of uninstallers, and nothing that ties one to the other. `core/removal.rs` does, by the name without its

@@ -1,8 +1,32 @@
-# Änderungen
+# Changes · Änderungen
 
-Was hier unter einer Version steht, wird zum Text des Releases und erscheint in Leiste beim Update.
+What stands under a version becomes the text of its release and is shown in Leiste, in English and German.
+
+## 0.7.1
+
+### New
+
+- A window for installing: download the file, double-click it, choose Install. Starting without installing works too.
+- The project page and these notes are now in English as well.
+
+### Neu
+
+- Ein Fenster zum Installieren: Datei laden, doppelklicken, Installieren wählen. Ohne Installation starten geht auch.
+- Projektseite und Versionshinweise gibt es jetzt auch auf Englisch.
 
 ## 0.7.0
+
+### New
+
+- Leiste is now a project of its own, with its own name and icon.
+- Updates install themselves. This can be switched off in the settings, under About.
+- The looks Clear glass, Glossy and Matte, with sliders for shadow, rim, gloss and refraction.
+- A choice of Start buttons: the drop, Windows tiles made of glass, dots or your own picture.
+- A folder on the bar for apps and files. Switch it on in the settings of the bar.
+
+### Removed
+
+- AI limits, GitHub activity and agents.
 
 ### Neu
 
@@ -18,7 +42,7 @@ Was hier unter einer Version steht, wird zum Text des Releases und erscheint in 
 
 # Smooth
 
-Bis hierhin war es [Smooth](https://github.com/fursonek/smooth). Ab hier stehen dessen Änderungen.
+Before this it was [Smooth](https://github.com/fursonek/smooth); its own changes follow. Ab hier stehen die Änderungen von Smooth.
 
 ## 0.6.0
 

@@ -142,6 +142,8 @@ pub struct Run {
     pub trial: bool,
     /// Never take the keyboard; for automatic checks.
     pub hands_off: bool,
+    /// Only the setup window, without a bar.
+    pub setup: bool,
     /// Only on these screens: the first is bit 0. None of them means whatever the settings say.
     pub screens: u32,
 }
@@ -225,6 +227,8 @@ pub struct App {
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
     quit: bool,
+    /// What to start once this copy has ended.
+    pub next: Option<&'static str>,
 }
 
 pub fn file(name: &str) -> PathBuf {
@@ -319,6 +323,7 @@ impl App {
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
             quit: false,
+            next: None,
         };
         a.tidy();
         if a.st.stash.forget_codes() {
@@ -341,6 +346,10 @@ impl App {
         let now = Instant::now();
         for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Look] {
             a.at(t, now);
+        }
+        if run.setup {
+            a.open(What::Setup, None, None);
+            return Ok(a);
         }
         a.arrived();
         if !a.st.cfg.general.welcomed && !run.hands_off {
@@ -606,7 +615,7 @@ impl App {
                 }
             }
             Tick::Reveal => {
-                if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
+                if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.run.setup && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
                     self.revealed = Some(s.m.id);
                     self.look_around();
                 }
@@ -1466,7 +1475,7 @@ impl App {
     pub fn aside(&mut self) {
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
-            let full = self.covered.contains(&id) || self.game && self.covered.is_empty();
+            let full = self.run.setup || self.covered.contains(&id) || self.game && self.covered.is_empty();
             self.screens[n].keep_off(&self.st, full);
             let s = &self.screens[n];
             let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
@@ -1713,6 +1722,9 @@ impl App {
         self.close_menu();
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
+        if p.what == What::Setup {
+            self.quit();
+        }
         if p.what == What::Switcher {
             self.clear_switch();
         }
@@ -2163,15 +2175,17 @@ fn step_aside_game(enabled: bool, was_game: bool, covered: bool, front_is_game: 
 }
 
 /// Start the interface and stay in it until the end.
-pub fn start(run: Run) -> Result<()> {
+/// Runs until it is ended. Returns what it should be started with next, if somebody has chosen that.
+pub fn start(run: Run) -> Result<Option<&'static str>> {
     unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
     // Animations need it for as long as the thread runs.
     let _queue =
         unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
     // For dragging things onto the bar.
     unsafe { windows::Win32::System::Ole::OleInitialize(None)? };
-    App::new(run)?.main_loop();
-    Ok(())
+    let mut app = App::new(run)?;
+    app.main_loop();
+    Ok(app.next)
 }
 
 fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BANDS]) -> Option<[f32; os::audio::BANDS]> {

@@ -22,6 +22,7 @@ mod update;
 mod views;
 mod win;
 
+use smooth_core::config::{Config, Hide};
 use smooth_platform::{taskbar, util};
 use std::time::{Duration, Instant};
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
@@ -32,6 +33,7 @@ const HELP: &str = "smooth [option]
   --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
   --quit        end the running copy
   --restore     bring the Windows taskbar back
+  --portable    start without asking whether to install
   --install     copy to your programs, with a shortcut
   --uninstall   remove that copy
   --version";
@@ -56,7 +58,9 @@ fn main() {
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     smooth_core::i18n::set_language(util::system_look().language);
     match first {
-        "" | "--try" => run(first == "--try"),
+        "" if install::wanted(Config::load(&app::file("config.toml")).general.welcomed) => end(setup()),
+        "" | "--portable" => run(false),
+        "--try" => run(true),
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {
                 eprintln!("{e}");
@@ -86,6 +90,33 @@ fn main() {
     }
 }
 
+/// The setup window. It has a data folder of its own, so it is a program of its own: a running copy goes on
+/// beside it, and nothing of what is stored is touched.
+fn setup() -> windows::core::Result<()> {
+    const HOME: &str = "SMOOTH_HOME";
+    let theirs = Config::load(&app::file("config.toml"));
+    let mut cfg = Config { look: theirs.look, ..Default::default() };
+    (cfg.general.language, cfg.general.size, cfg.bar.hide) = (theirs.general.language, theirs.general.size, Hide::Always);
+    // It only asks one question, and needs to know nothing for that.
+    (cfg.feeds.clipboard, cfg.home.notifications, cfg.alerts.in_pill, cfg.alerts.codes) = (false, false, false, false);
+    let (was, dir) = (std::env::var_os(HOME), std::env::temp_dir().join("Leiste-Setup"));
+    std::env::set_var(HOME, &dir);
+    if !guard::alone() {
+        return Ok(());
+    }
+    let _ = std::fs::create_dir_all(&dir).and_then(|_| cfg.save(&dir.join("config.toml")));
+    let next = app::start(app::Run { trial: true, setup: true, ..Default::default() });
+    let _ = std::fs::remove_dir_all(&dir);
+    match was {
+        Some(v) => std::env::set_var(HOME, v),
+        None => std::env::remove_var(HOME),
+    }
+    if let Some(how) = next? {
+        std::process::Command::new(std::env::current_exe()?).arg(how).spawn()?;
+    }
+    Ok(())
+}
+
 fn run(trial: bool) {
     let since = Instant::now();
     while !guard::alone() {
@@ -98,7 +129,7 @@ fn run(trial: bool) {
     }
     let var = |k: &str| std::env::var(k).ok();
     let screens = var("SMOOTH_SCREEN").map_or(0, |s| s.split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 32).fold(0, |bits, n| bits | 1 << n));
-    let how = app::Run { trial, hands_off: var("SMOOTH_TEST").is_some(), screens };
+    let how = app::Run { trial, hands_off: var("SMOOTH_TEST").is_some(), screens, setup: false };
     if !trial {
         // A copy that did not end properly may have left the taskbar hidden.
         taskbar::give_back(PATIENCE);
@@ -111,7 +142,7 @@ fn run(trial: bool) {
         before(p);
     }));
     match std::panic::catch_unwind(|| app::start(how)) {
-        Ok(Ok(())) => {}
+        Ok(Ok(_)) => {}
         Ok(Err(e)) => {
             taskbar::give_back(PATIENCE);
             install::failed(&e);

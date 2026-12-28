@@ -25,16 +25,15 @@ pub fn draw(ui: &mut Ui, step: u8) {
             a.cut_top(6.0);
             let h = ui.para(tr("A floating bar instead of the taskbar, and one pill in the middle that turns into whatever you need: music, search, notes, a timer."), a, 14.0, c.dim);
             a.cut_top(h + 20.0);
-            for (gl, t) in [
-                (g::KEYBOARD, tr("The Windows key opens Start and search")),
-                (g::SHIELD, tr("No account, no tracking, everything stays on this PC")),
-                (g::RESTART, tr("Quit at any time and your taskbar comes back")),
-            ] {
-                let mut r = a.cut_top(30.0);
-                ui.p.icon(gl, r.cut_left(20.0), 15.0, c.accent);
-                r.cut_left(12.0);
-                ui.text(t, r, 13.5, 400, c.text);
-            }
+            points(
+                ui,
+                a,
+                &[
+                    (g::KEYBOARD, tr("The Windows key opens Start and search")),
+                    (g::SHIELD, tr("No account, no tracking, everything stays on this PC")),
+                    (g::RESTART, tr("Quit at any time and your taskbar comes back")),
+                ],
+            );
             ui.button(next, None, tr("Continue"), Kind::Primary, Act::Open(What::Welcome(1)));
         }
         1 => {
@@ -78,6 +77,41 @@ pub fn draw(ui: &mut Ui, step: u8) {
             ui.button(foot.cut_right(110.0).inset(6.0, 0.0), None, tr("Back"), Kind::Quiet, Act::Open(What::Welcome(1)));
             ui.button(next, None, tr("Start"), Kind::Primary, Act::Close);
         }
+    }
+}
+/// What a downloaded copy shows before it does anything. `there`: the version that is installed already.
+pub fn setup(ui: &mut Ui, there: Option<String>) {
+    let c = ui.c;
+    let mut a = ui.p.area().inset(34.0, 30.0);
+    let mut foot = a.cut_bottom(40.0);
+    let mut top = a.cut_top(62.0);
+    ui.icon_button(rect(top.right() - 26.0, top.y - 4.0, 30.0, 30.0), g::CLOSE, tr("Close"), Act::Close);
+    mark(ui, top.cut_left(44.0).center(44.0, 44.0).offset(0.0, -9.0));
+    ui.text(tr("Install Leiste"), a.cut_top(36.0), 26.0, 600, c.text);
+    let version = env!("CARGO_PKG_VERSION");
+    let line = there.map_or(String::new(), |v| format!(" · {}", tr("You have {}").replace("{}", &v)));
+    ui.text(&format!("{} {version}{line}", tr("Version")), a.cut_top(24.0), 13.5, 400, c.dim);
+    a.cut_top(14.0);
+    points(
+        ui,
+        a,
+        &[
+            (g::PIN, tr("Gets a place among your apps and in Start")),
+            (g::DOWNLOAD, tr("Brings new versions by itself")),
+            (g::SHIELD, tr("No administrator rights, no account")),
+            (g::RESTART, tr("Quit at any time and your taskbar comes back")),
+        ],
+    );
+    ui.button(foot.cut_right(140.0), None, tr("Install"), Kind::Primary, Act::Setup("--install"));
+    foot.cut_right(8.0);
+    ui.button(foot.cut_right(220.0), None, tr("Start without installing"), Kind::Quiet, Act::Setup("--portable"));
+}
+fn points(ui: &mut Ui, mut a: Rect, list: &[(char, &str)]) {
+    for (gl, t) in list {
+        let mut r = a.cut_top(30.0);
+        ui.p.icon(*gl, r.cut_left(20.0), 15.0, ui.c.accent);
+        r.cut_left(12.0);
+        ui.text(t, r, 13.5, 400, ui.c.text);
     }
 }
 fn head(ui: &mut Ui, a: &mut Rect, title: &str, sub: &str) {

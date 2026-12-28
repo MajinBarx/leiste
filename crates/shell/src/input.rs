@@ -842,6 +842,8 @@ impl App {
                 } else if let Some(What::Welcome(n)) = self.panel() {
                     let next = if *n < 2 { Act::Open(What::Welcome(n + 1)) } else { Act::Close };
                     self.act(next, self.keyboard());
+                } else if self.panel() == Some(&What::Setup) {
+                    self.act(Act::Setup("--install"), self.keyboard());
                 }
                 return;
             }

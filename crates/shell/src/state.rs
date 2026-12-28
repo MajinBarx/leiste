@@ -45,6 +45,8 @@ pub enum What {
     Tip(String),
     Settings(Page),
     Welcome(u8),
+    /// The window that a downloaded copy opens with.
+    Setup,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -218,6 +220,8 @@ pub enum Act {
     Town(Town),
     Set(Change),
     Autostart(bool),
+    /// The answer in the setup window: what this program is started with next.
+    Setup(&'static str),
     /// Ask for a new version now.
     LookForUpdate,
     Update,

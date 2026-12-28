@@ -36,6 +36,10 @@ fn new(exe: &Path) -> PathBuf {
 fn old(exe: &Path) -> PathBuf {
     exe.with_extension("old.exe")
 }
+/// This copy has just taken the place of an older one.
+pub fn just_replaced() -> bool {
+    old(&exe()).exists()
+}
 /// Once nobody needs them any more.
 pub fn clean() {
     clean_beside(&exe());

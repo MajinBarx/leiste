@@ -53,6 +53,26 @@ fn shortcut() -> PathBuf {
     folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Leiste.lnk")
 }
 
+fn installed() -> PathBuf {
+    home().join("leiste.exe")
+}
+/// The same file, however its path is written.
+fn is_installed_copy() -> bool {
+    installed().canonicalize().is_ok_and(|p| exe().canonicalize().is_ok_and(|e| e == p))
+}
+/// The version that is installed, if one is.
+pub fn version() -> Option<String> {
+    installed().exists().then(|| util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion")).flatten()
+}
+/// Whether to begin with the setup window. Somebody who has used a copy without installing it is not asked again,
+/// and nobody is right after an update.
+pub fn wanted(welcomed: bool) -> bool {
+    asks(is_installed_copy(), installed().exists(), welcomed, crate::update::just_replaced())
+}
+fn asks(is_installed_copy: bool, installed: bool, welcomed: bool, updated: bool) -> bool {
+    !is_installed_copy && !updated && (installed || !welcomed)
+}
+
 /// Ask the running copy to leave, and wait until its file is free.
 fn stop(file: &Path) -> Done {
     call(Call::Quit);
@@ -69,8 +89,9 @@ fn stop(file: &Path) -> Done {
 pub fn install() -> Done {
     // Shortcuts are written by a COM object.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
-    let (from, to) = (exe(), home().join("leiste.exe"));
-    if from != to {
+    let (from, to) = (exe(), installed());
+    let copy = !is_installed_copy();
+    if copy {
         stop(&to)?;
         std::fs::create_dir_all(home()).map_err(wrong)?;
         std::fs::copy(&from, &to).map_err(wrong)?;
@@ -91,7 +112,7 @@ pub fn install() -> Done {
     for (k, v) in [("EstimatedSize", size), ("NoModify", 1), ("NoRepair", 1)] {
         util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, k, v)?;
     }
-    if from != to {
+    if copy {
         // From now on Windows starts the installed copy, not the downloaded one.
         if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
             util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{path}\""))?;
@@ -152,5 +173,21 @@ pub fn failed(e: &Error) {
     }
     unsafe {
         MessageBoxW(None, &HSTRING::from(e.message()), w!("Leiste"), MB_OK | MB_ICONERROR);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::asks;
+    #[test]
+    fn who_sees_the_setup_window() {
+        // The installed copy never does, nor one that an update has just put in place.
+        assert!(!asks(true, true, false, false));
+        assert!(!asks(false, true, true, true));
+        // A fresh download, and a download next to an installed copy.
+        assert!(asks(false, false, false, false));
+        assert!(asks(false, true, true, false));
+        // A copy that is used without installing it.
+        assert!(!asks(false, false, true, false));
     }
 }
