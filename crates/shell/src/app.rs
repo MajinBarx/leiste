@@ -1134,6 +1134,12 @@ impl App {
             Msg::Snipped(Ok(Some(c))) => self.copied(c),
             Msg::Snipped(Ok(None)) => self.say(tr("Screenshot"), tr("Ctrl+V puts it where you want it")),
             Msg::Snipped(Err(e)) => self.say(tr("That did not work"), &e),
+            Msg::Read(Ok(t)) if t.is_empty() => self.say(tr("No text found"), ""),
+            Msg::Read(Ok(t)) => {
+                self.say(tr("Copied"), t.lines().next().unwrap_or_default());
+                self.copied(crate::jobs::Copied { kind: StashKind::Text(t), picture: None, small: None });
+            }
+            Msg::Read(Err(e)) => self.say(tr("That did not work"), &e),
             Msg::Picked(p) => self.picked(p),
         }
     }
@@ -2009,7 +2015,7 @@ impl App {
         let Some(v) = self.st.update.newer().map(|r| r.version) else { return };
         let looking = asked || matches!(self.panel(), Some(What::Update));
         let auto = self.st.cfg.general.auto_update;
-        if auto && (looking || self.game || self.panel().is_some()) {
+        if auto && (looking || self.game || self.panel().is_some() || crate::draw::open()) {
             // The bar is gone for a moment, so not under somebody's hands.
             return self.later(Tick::Update, 30 * 60_000);
         }

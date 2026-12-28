@@ -237,6 +237,9 @@ comes forward instead. A message never puts a window away, as a click on the ico
 so the bar goes on living beneath it. The result is written to the clipboard and kept like any other screenshot. The keys are taken only while
 `shot_key` is on, and never in a game.
 
+`shell/draw.rs` is the editor, a window and a thread of its own. It never changes the picture it was given: the result is a new one. Pixelating
+replaces the pixels with averages of large squares, beneath everything else. `platform/ocr.rs` reads text with what Windows brings along.
+
 ## Setting up
 
 A copy that is not the installed one begins with a window that offers to install it (`install::wanted`), unless it has been used without

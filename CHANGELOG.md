@@ -2,6 +2,20 @@
 
 What stands under a version becomes the text of its release and is shown in Leiste, in English and German.
 
+## 0.7.6
+
+### New
+
+- An editor for screenshots: draw arrows, write text and pixelate what nobody should see. Choose "Draw on it" on the picture.
+- Copy text out of a picture: press Win+Shift+S, then T, and drag over the text. Windows reads it on your PC, nothing is sent anywhere.
+- Shift+Print Screen takes the last area again.
+
+### Neu
+
+- Ein Editor für Screenshots: Pfeile zeichnen, Text schreiben und verpixeln, was niemand sehen soll. Du öffnest ihn am Bild mit „Bearbeiten“.
+- Text aus einem Bild kopieren: Win+Shift+S drücken, dann T, und über den Text ziehen. Windows liest ihn auf deinem PC, nichts wird verschickt.
+- Umschalt+Druck nimmt den letzten Bereich noch einmal auf.
+
 ## 0.7.5
 
 ### New

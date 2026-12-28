@@ -7,6 +7,7 @@ use smooth_platform::image::Pixels;
 use smooth_platform::{util, wins};
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::Mutex;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -22,23 +23,23 @@ use windows_numerics::{Matrix3x2, Vector2};
 
 /// A part of the picture: left, top, right, bottom. The last two are just outside.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Area(i32, i32, i32, i32);
+pub struct Area(pub i32, pub i32, pub i32, pub i32);
 impl Area {
     /// Both corners belong to it, so that the last row of the screen can be reached.
-    fn between(a: (i32, i32), b: (i32, i32)) -> Area {
+    pub fn between(a: (i32, i32), b: (i32, i32)) -> Area {
         Area(a.0.min(b.0), a.1.min(b.1), a.0.max(b.0) + 1, a.1.max(b.1) + 1)
     }
-    fn within(self, o: Area) -> Option<Area> {
+    pub fn within(self, o: Area) -> Option<Area> {
         let r = Area(self.0.max(o.0), self.1.max(o.1), self.2.min(o.2), self.3.min(o.3));
         (r.0 < r.2 && r.1 < r.3).then_some(r)
     }
     fn holds(&self, p: (i32, i32)) -> bool {
         (self.0..self.2).contains(&p.0) && (self.1..self.3).contains(&p.1)
     }
-    fn size(&self) -> (i32, i32) {
+    pub fn size(&self) -> (i32, i32) {
         (self.2 - self.0, self.3 - self.1)
     }
-    fn rect(&self) -> D2D_RECT_F {
+    pub fn rect(&self) -> D2D_RECT_F {
         D2D_RECT_F { left: self.0 as f32, top: self.1 as f32, right: self.2 as f32, bottom: self.3 as f32 }
     }
 }
@@ -51,10 +52,10 @@ fn cut(p: &Pixels, a: Area) -> Pixels {
 /// A click that slips a little is still a click.
 const SLIP: i32 = 4;
 
-struct Drawing {
-    to: ID2D1RenderTarget,
-    picture: ID2D1Bitmap,
-    write: IDWriteFactory,
+pub struct Drawing {
+    pub to: ID2D1RenderTarget,
+    pub picture: ID2D1Bitmap,
+    pub write: IDWriteFactory,
 }
 struct View {
     picture: Pixels,
@@ -62,6 +63,8 @@ struct View {
     /// Front to back.
     windows: Vec<Area>,
     accent: Color,
+    /// Only the text in it is wanted.
+    text: bool,
     at: (i32, i32),
     from: Option<(i32, i32)>,
     chosen: Option<Area>,
@@ -166,7 +169,12 @@ impl View {
                 label(&format!("{w} × {h}"), (a.0 + a.2) as f32 / 2.0, y)?;
             }
             if self.from.is_none() {
-                label(tr("Drag an area or click a window · Enter: whole screen · Esc: cancel"), (s.left + s.right) / 2.0, s.bottom - 90.0 * k)?;
+                let hint = if self.text {
+                    tr("Drag over the text to copy it · T: picture · Esc: cancel")
+                } else {
+                    tr("Drag an area or click a window · Enter: whole screen · T: copy text · Esc: cancel")
+                };
+                label(hint, (s.left + s.right) / 2.0, s.bottom - 90.0 * k)?;
             }
             t.EndDraw(None, None)
         }
@@ -221,6 +229,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             WM_RBUTTONUP | WM_DISPLAYCHANGE => end(None),
             WM_KEYDOWN if w.0 == VK_ESCAPE.0 as usize => end(None),
             WM_KEYDOWN if w.0 == VK_RETURN.0 as usize => end(with(|v| v.screen().0)),
+            WM_KEYDOWN if w.0 == VK_T.0 as usize => {
+                with(|v| v.text ^= true);
+                let _ = InvalidateRect(Some(h), None, false);
+            }
             // Somebody has gone elsewhere.
             WM_ACTIVATE if w.0 & 0xffff == 0 => end(None),
             WM_ERASEBKGND => return LRESULT(1),
@@ -257,7 +269,7 @@ fn freeze(o: Area) -> Option<Pixels> {
     }
 }
 
-fn drawing(p: &Pixels, target: impl FnOnce(&ID2D1Factory, &D2D1_RENDER_TARGET_PROPERTIES, D2D_SIZE_U) -> Result<ID2D1RenderTarget>) -> Result<Drawing> {
+pub fn drawing(p: &Pixels, target: impl FnOnce(&ID2D1Factory, &D2D1_RENDER_TARGET_PROPERTIES, D2D_SIZE_U) -> Result<ID2D1RenderTarget>) -> Result<Drawing> {
     unsafe {
         let f: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
         let format = D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE };
@@ -290,29 +302,42 @@ pub fn sample(drag: bool, accent: Color, k: f32) -> Result<Pixels> {
         let draw = drawing(&picture, |f, p, _| f.CreateWicBitmapRenderTarget(&b, p))?;
         let mut out = Pixels { w, h, bgra: vec![0; (w * h * 4) as usize] };
         let screens = vec![(Area(0, 0, w as i32, h as i32), k)];
-        View { picture, screens, windows: vec![window], accent, at: at(620.0, 400.0), from: drag.then(|| at(300.0, 200.0)), chosen: None, draw: Some(draw) }.paint()?;
+        View { picture, screens, windows: vec![window], accent, text: false, at: at(620.0, 400.0), from: drag.then(|| at(300.0, 200.0)), chosen: None, draw: Some(draw) }.paint()?;
         b.CopyPixels(std::ptr::null(), w * 4, &mut out.bgra)?;
         out.bgra.as_chunks_mut::<4>().0.iter_mut().for_each(|q| q[3] = 255);
         Ok(out)
     }
 }
 
-/// `None` if nothing was chosen. Blocks until then, so call it on a thread of its own.
-pub fn choose(accent: Color) -> Result<Option<Pixels>> {
-    static OPEN: AtomicBool = AtomicBool::new(false);
+static OPEN: AtomicBool = AtomicBool::new(false);
+/// What was taken last, where it is on the desktop.
+static LAST: Mutex<Option<Area>> = Mutex::new(None);
+
+/// The same area as last time, as it looks now. `None` if there is none, or no longer a screen there.
+pub fn again() -> Option<Pixels> {
+    let last = (*LAST.lock().unwrap())?;
+    (!OPEN.load(SeqCst) && last.within(desk(&util::monitors())) == Some(last)).then(|| freeze(last)).flatten()
+}
+/// All screens together.
+fn desk(all: &[util::Monitor]) -> Area {
+    let edge = |f: fn(&util::Monitor) -> i32| all.iter().map(f);
+    Area(edge(|m| m.x).min().unwrap_or(0), edge(|m| m.y).min().unwrap_or(0), edge(|m| m.x + m.w).max().unwrap_or(0), edge(|m| m.y + m.h).max().unwrap_or(0))
+}
+/// What was chosen, and whether only its text is wanted; `None` if nothing was. Blocks until then, so call it on a thread
+/// of its own.
+pub fn choose(accent: Color, text: bool) -> Result<Option<(Pixels, bool)>> {
     if OPEN.swap(true, SeqCst) {
         return Ok(None);
     }
-    let r = show(accent);
+    let r = show(accent, text);
     VIEW.set(None);
     OPEN.store(false, SeqCst);
     r
 }
-fn show(accent: Color) -> Result<Option<Pixels>> {
+fn show(accent: Color, text: bool) -> Result<Option<(Pixels, bool)>> {
     let all = util::monitors();
-    let edge = |f: fn(&util::Monitor) -> i32| all.iter().map(f);
-    let origin = (edge(|m| m.x).min().unwrap_or(0), edge(|m| m.y).min().unwrap_or(0));
-    let desk = Area(origin.0, origin.1, edge(|m| m.x + m.w).max().unwrap_or(0), edge(|m| m.y + m.h).max().unwrap_or(0));
+    let desk = desk(&all);
+    let origin = (desk.0, desk.1);
     let here = |l: i32, t: i32, r: i32, b: i32| Area(l - origin.0, t - origin.1, r - origin.0, b - origin.1);
     let windows = wins::frames().into_iter().map(|(l, t, r, b)| here(l, t, r, b)).collect();
     let picture = freeze(desk).ok_or(Error::from(E_FAIL))?;
@@ -333,7 +358,7 @@ fn show(accent: Color) -> Result<Option<Pixels>> {
             drawing(&picture, |f, p, size| f.CreateHwndRenderTarget(p, &D2D1_HWND_RENDER_TARGET_PROPERTIES { hwnd: window, pixelSize: size, presentOptions: D2D1_PRESENT_OPTIONS_NONE })?.cast());
         let ready = draw.and_then(|d| {
             let screens = all.iter().map(|m| (here(m.x, m.y, m.x + m.w, m.y + m.h), m.scale)).collect();
-            VIEW.set(Some(View { picture, screens, windows, accent, at: (at.0 - origin.0, at.1 - origin.1), from: None, chosen: None, draw: Some(d) }));
+            VIEW.set(Some(View { picture, screens, windows, accent, text, at: (at.0 - origin.0, at.1 - origin.1), from: None, chosen: None, draw: Some(d) }));
             // Shown only once it has something to show, or it would flash.
             hidden(true);
             let _ = ShowWindow(window, SW_SHOWNA);
@@ -354,7 +379,11 @@ fn show(accent: Color) -> Result<Option<Pixels>> {
         if before != 0 && wins::exists(before) {
             util::foreground(util::hwnd(before));
         }
-        Ok(v.and_then(|v| v.chosen.map(|a| cut(&v.picture, a))))
+        Ok(v.and_then(|v| {
+            let a = v.chosen?;
+            *LAST.lock().unwrap() = Some(Area(a.0 + origin.0, a.1 + origin.1, a.2 + origin.0, a.3 + origin.1));
+            Some((cut(&v.picture, a), v.text))
+        }))
     }
 }
 
@@ -379,6 +408,7 @@ mod tests {
             screens: vec![],
             windows: vec![Area(10, 10, 50, 50), Area(0, 0, 100, 100)],
             accent: smooth_core::color::rgb(0),
+            text: false,
             at: (20, 20),
             from: Some((22, 21)),
             chosen: None,
@@ -389,6 +419,16 @@ mod tests {
         assert_eq!(v.aim(), Some(Area(22, 20, 61, 22)), "a drag is not a click");
         v.from = None;
         assert_eq!(v.aim(), Some(Area(0, 0, 100, 100)));
+    }
+    /// Needs a screen.
+    #[test]
+    #[ignore]
+    fn the_same_area_again() {
+        *LAST.lock().unwrap() = Some(Area(10, 10, 60, 40));
+        let p = again().unwrap();
+        assert_eq!((p.w, p.h, p.bgra.len()), (50, 30, 6000));
+        *LAST.lock().unwrap() = Some(Area(1_000_000, 0, 1_000_010, 10));
+        assert!(again().is_none(), "that screen is gone");
     }
     #[test]
     fn cutting() {

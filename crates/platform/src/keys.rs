@@ -24,6 +24,8 @@ pub enum Key {
     Clips,
     /// Print Screen or Win+Shift+S: a screenshot.
     Shot,
+    /// Shift+Print Screen: the same area once more.
+    ShotAgain,
     /// Ctrl+Win+V: the volume of each app, and where the sound goes.
     Sound,
     /// Alt+Tab pressed; true goes backwards.
@@ -259,7 +261,7 @@ impl Machine {
         }
         // With Alt, Ctrl or Win it does something else, and that stays with Windows.
         if on.shot && v == VK_SNAPSHOT && !self.win && !self.alt && !self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RCONTROL.0 as usize] {
-            return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Shot) };
+            return Verdict { swallow: true, mask: false, key: (down && !was).then_some(if self.shift { Key::ShotAgain } else { Key::Shot }) };
         }
         if v == VK_TAB && self.alt && !self.win && on.alt_tab {
             self.alt_kept = true;
@@ -562,6 +564,7 @@ mod tests {
         let v = run(&mut Machine::default(), &ALL, &[(PRINT, true), (PRINT, true), (PRINT, false)]);
         assert_eq!((v[0].key, v[1].key, v[2].key), (Some(Key::Shot), None, None));
         assert!(v.iter().all(|v| v.swallow));
+        assert_eq!(run(&mut Machine::default(), &ALL, &[(VK_LSHIFT.0, true), (PRINT, true)])[1].key, Some(Key::ShotAgain));
         // One window with Alt, a file with Win: Windows does that. And everything, if somebody wants it so.
         for (on, with) in [(ALL, ALT), (ALL, LWIN), (On { shot: false, ..ALL }, VK_LSHIFT.0)] {
             assert_eq!(run(&mut Machine::default(), &on, &[(with, true), (PRINT, true), (PRINT, false)])[1..], [Verdict::default(), Verdict::default()]);

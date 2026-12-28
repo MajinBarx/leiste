@@ -142,6 +142,14 @@ pub enum Session {
 /// A change to the settings.
 pub type Change = Rc<dyn Fn(&mut Config)>;
 
+/// What to take from the screen.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Snip {
+    Area,
+    Text,
+    /// The area of last time, without asking.
+    Again,
+}
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
@@ -223,7 +231,9 @@ pub enum Act {
     /// The answer in the setup window: what this program is started with next.
     Setup(&'static str),
     /// Ask for a new version now.
-    Snip,
+    Snip(Snip),
+    /// Copy the text in this picture.
+    ReadText(String),
     LookForUpdate,
     Update,
     ColorPicker,

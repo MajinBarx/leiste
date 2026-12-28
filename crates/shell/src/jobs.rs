@@ -1,4 +1,5 @@
 //! Work done away from the interface: files, network, pictures. Each job sends its result back.
+use crate::state::Snip;
 use smooth_core::color::Color;
 use smooth_core::date::{self, Date};
 use smooth_core::feeds::{self, Town, Weather};
@@ -61,9 +62,11 @@ pub enum Msg {
     Wallpapers(Vec<String>),
     ChosenIcon(String, String),
     ForFolder(String),
-    /// Colour under the pointer while picking; `true` when it was clicked.
     /// Our own screenshot is on the clipboard. `None`: and nowhere else.
     Snipped(Result<Option<Copied>, String>),
+    /// The text of a picture is on the clipboard, if there was any.
+    Read(Result<String, String>),
+    /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
 }
 
@@ -158,19 +161,48 @@ pub fn clips(link: &Link) -> Sender<()> {
     tx
 }
 /// Take a screenshot in `wait`, when what is closing now has gone. `keep`: remember it like other copied things.
-pub fn snip(link: &Link, accent: Color, keep: bool, wait: std::time::Duration) {
+pub fn snip(link: &Link, accent: Color, keep: bool, wait: std::time::Duration, what: Snip) {
     let link = link.clone();
     thread("screenshot", move || {
         std::thread::sleep(wait);
-        let p = match crate::snip::choose(accent) {
-            Ok(Some(p)) => p,
-            Ok(None) => return,
-            Err(e) => return link.send(Msg::Snipped(Err(e.message()))),
-        };
-        let kept = keep.then(|| keep_picture(&p, None, true)).flatten();
-        // Ours, so that it is not taken for something new.
-        let ok = os::clipboard::write(link.host, &os::clipboard::Clip::Image(p));
-        link.send(Msg::Snipped(if ok || kept.is_some() { Ok(kept) } else { Err(String::new()) }));
+        let again = (what == Snip::Again).then(crate::snip::again).flatten().map(|p| (p, false));
+        match again.map_or_else(|| crate::snip::choose(accent, what == Snip::Text), |a| Ok(Some(a))) {
+            Ok(Some((p, true))) => read_text(&link, &p),
+            Ok(Some((p, false))) => finished(&link, p, keep),
+            Ok(None) => {}
+            Err(e) => link.send(Msg::Snipped(Err(e.message()))),
+        }
+    });
+}
+/// A screenshot goes to the clipboard, and is offered in the pill if it is kept.
+fn finished(link: &Link, p: Pixels, keep: bool) {
+    let kept = keep.then(|| keep_picture(&p, None, true)).flatten();
+    // Ours, so that it is not taken for something new.
+    let ok = os::clipboard::write(link.host, &os::clipboard::Clip::Image(p));
+    link.send(Msg::Snipped(if ok || kept.is_some() { Ok(kept) } else { Err(String::new()) }));
+}
+fn read_text(link: &Link, p: &Pixels) {
+    link.send(Msg::Read(match os::ocr::read(p) {
+        Ok(Some(t)) if t.is_empty() || os::clipboard::write(link.host, &os::clipboard::Clip::Text(t.clone())) => Ok(t),
+        Ok(Some(_)) => Err(String::new()),
+        Ok(None) => Err(tr("Windows has no text recognition for your languages").into()),
+        Err(e) => Err(e.message()),
+    }));
+}
+pub fn read_file(link: &Link, path: String) {
+    let link = link.clone();
+    thread("text", move || match os::image::load(&path, 0) {
+        Ok(p) => read_text(&link, &p),
+        Err(e) => link.send(Msg::Read(Err(e.message()))),
+    });
+}
+/// Draw on a picture. The result is a new one, and the old one stays as it is.
+pub fn draw_on(link: &Link, path: String, accent: Color, keep: bool) {
+    let link = link.clone();
+    thread("draw", move || match os::image::load(&path, 0).and_then(|p| crate::draw::edit(p, accent)) {
+        Ok(Some(p)) => finished(&link, p, keep),
+        Ok(None) => {}
+        Err(e) => link.send(Msg::Snipped(Err(e.message()))),
     });
 }
 /// The longer side of a picture that is looked at closely.

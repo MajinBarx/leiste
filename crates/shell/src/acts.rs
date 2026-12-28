@@ -379,7 +379,8 @@ impl App {
                 self.next = Some(next);
                 self.quit();
             }
-            Act::Snip => self.snip(),
+            Act::Snip(what) => self.snip(what),
+            Act::ReadText(p) => self.read_text(p),
             Act::LookForUpdate => self.look_for_update(),
             Act::Update => self.install_update(),
             Act::ColorPicker => {

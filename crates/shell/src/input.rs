@@ -1049,7 +1049,8 @@ impl App {
         match k {
             Key::Win => toggle(self, What::Start, true),
             Key::Search => toggle(self, What::Start, false),
-            Key::Shot => self.snip(),
+            Key::Shot => self.snip(Snip::Area),
+            Key::ShotAgain => self.snip(Snip::Again),
             Key::Clips => toggle(self, What::Clips, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),

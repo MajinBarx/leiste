@@ -58,9 +58,13 @@ pub fn run(args: &[String]) -> Result<()> {
             };
             return layers(&gfx, staged, icons, &dir, &names, scale);
         }
-        if let "snip" | "snip-window" = name {
-            let out = args.get(1).cloned().unwrap_or("out.png".into());
-            return os::image::save_png(std::path::Path::new(&out), &crate::snip::sample(name == "snip", st.accent, scale)?);
+        let picture = match name {
+            "snip" | "snip-window" => Some(crate::snip::sample(name == "snip", st.accent, scale)?),
+            "draw" | "draw-result" => Some(crate::draw::sample(name == "draw-result", st.accent, scale)?),
+            _ => None,
+        };
+        if let Some(p) = picture {
+            return os::image::save_png(std::path::Path::new(args.get(1).map_or("out.png", |a| a)), &p);
         }
         let Some(list) = pick(&mut st, name) else {
             eprintln!("unknown view: {name}");

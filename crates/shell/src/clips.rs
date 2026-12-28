@@ -17,7 +17,7 @@ use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::stash::{is_shot, Picture, Sort, StashKind};
 use smooth_platform::image::Pixels;
-use smooth_platform::{apps, clipboard, keys, util, wins};
+use smooth_platform::{clipboard, keys, util, wins};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -293,11 +293,11 @@ impl App {
     }
 
     /// Choose a part of the screen. It goes to the clipboard, and from there to the pill like any other screenshot.
-    pub fn snip(&mut self) {
+    pub fn snip(&mut self, what: Snip) {
         // Our own panel should not be in the picture.
         let wait = if self.shown.panel.is_some() || self.shown.menu.is_some() { 350 } else { 0 };
         self.close(false);
-        crate::jobs::snip(&self.link, self.st.accent, self.st.cfg.feeds.clipboard, Duration::from_millis(wait));
+        crate::jobs::snip(&self.link, self.st.accent, self.st.cfg.feeds.clipboard, Duration::from_millis(wait), what);
     }
 
     // A screenshot on offer.
@@ -384,9 +384,11 @@ impl App {
         self.expect();
         self.close(false);
         self.drop_shot();
-        util::thread("edit", move || {
-            apps::draw_on(&path);
-        });
+        crate::jobs::draw_on(&self.link, path, self.st.accent, self.st.cfg.feeds.clipboard);
+    }
+    pub fn read_text(&mut self, path: String) {
+        self.close(false);
+        crate::jobs::read_file(&self.link, path);
     }
 
     // Dragging it into another program.
