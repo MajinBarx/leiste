@@ -231,6 +231,12 @@ is shown instead.
 The same text can say where a click leads. An address that anybody can open is opened; what only the sender understands is not guessed at, and the app
 comes forward instead. A message never puts a window away, as a click on the icon does.
 
+## Screenshots
+
+`shell/snip.rs` freezes all screens into one picture, shows it darkened in a window of its own, and cuts out what is chosen. It has its own thread,
+so the bar goes on living beneath it. The result is written to the clipboard and kept like any other screenshot. The keys are taken only while
+`shot_key` is on, and never in a game.
+
 ## Setting up
 
 A copy that is not the installed one begins with a window that offers to install it (`install::wanted`), unless it has been used without

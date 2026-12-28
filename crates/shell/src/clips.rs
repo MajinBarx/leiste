@@ -292,6 +292,14 @@ impl App {
         self.after(Tick::Paste, 12);
     }
 
+    /// Choose a part of the screen. It goes to the clipboard, and from there to the pill like any other screenshot.
+    pub fn snip(&mut self) {
+        // Our own panel should not be in the picture.
+        let wait = if self.shown.panel.is_some() || self.shown.menu.is_some() { 350 } else { 0 };
+        self.close(false);
+        crate::jobs::snip(&self.link, self.st.accent, self.st.cfg.feeds.clipboard, Duration::from_millis(wait));
+    }
+
     // A screenshot on offer.
 
     fn offer(&mut self, id: u64, p: Pixels) {

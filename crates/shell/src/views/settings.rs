@@ -361,6 +361,7 @@ fn rows(l: &mut List, p: Page) {
                 cfg.general.clips_key,
                 |c| c.general.clips_key ^= true,
             );
+            l.toggle("Win+Shift+S", tr("Print Screen too: choose an area right here, without the Snipping Tool"), cfg.general.shot_key, |c| c.general.shot_key ^= true);
             l.section(tr("All shortcuts"));
             for (k, t) in [
                 ("Win", tr("Start and search")),
@@ -370,6 +371,7 @@ fn rows(l: &mut List, p: Page) {
                 ("Win + N", tr("Notifications")),
                 ("Win + B", tr("Apps in the background")),
                 ("Win + V", tr("What you copied")),
+                ("Win + Shift + S", tr("Screenshot")),
                 ("Win + Ctrl + V", tr("Sound")),
                 ("Alt + Tab", tr("Switch windows")),
                 ("Ctrl + ↵", tr("Open a result as administrator")),

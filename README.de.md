@@ -14,7 +14,8 @@ ohne Hintergrunddienst und ohne Konto.
 - **Start-Knopf zur Wahl:** Tropfen-L, Windows-Kacheln aus Glas, Punkte oder ein eigenes Bild.
 - **Ordner in der Leiste** für Apps und Dateien, der sich wie das Startmenü öffnet. Einschalten unter *Einstellungen → Leiste*.
 - **Pille in der Mitte** für Musik, Timer, Termine und Benachrichtigungen.
-- **Zwischenablage und Screenshots** mit Vorschau, Suche nach Apps, Dateien und im Web.
+- **Screenshots ohne Zusatzprogramm:** Druck-Taste oder Win+Shift+S, Bereich ziehen oder Fenster anklicken. Das Bild wartet in der Pille und liegt in der Zwischenablage.
+- **Zwischenablage** mit Vorschau, Suche nach Apps, Dateien und im Web.
 - 16 Sprachen, mehrere Bildschirme.
 
 ![Der Ordner](docs/images/ordner.png)

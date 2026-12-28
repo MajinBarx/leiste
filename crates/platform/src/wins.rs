@@ -75,6 +75,24 @@ fn overlay_style(ex: WINDOW_EX_STYLE) -> bool {
 }
 
 /// Would the taskbar show it?
+/// Where the windows are that somebody sees: `left, top, right, bottom`, front to back.
+pub fn frames() -> Vec<(i32, i32, i32, i32)> {
+    unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL {
+        unsafe {
+            let mut r = RECT::default();
+            // Without the invisible edges that are there to be grabbed.
+            if on_taskbar(h) && !IsIconic(h).as_bool() && DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, size_of::<RECT>() as u32).is_ok() {
+                (*(l.0 as *mut Vec<(i32, i32, i32, i32)>)).push((r.left, r.top, r.right, r.bottom));
+            }
+        }
+        true.into()
+    }
+    let mut all = vec![];
+    unsafe {
+        let _ = EnumWindows(Some(add), LPARAM(&mut all as *mut _ as isize));
+    }
+    all
+}
 fn on_taskbar(h: HWND) -> bool {
     unsafe {
         if !IsWindowVisible(h).as_bool() {

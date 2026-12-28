@@ -223,6 +223,7 @@ pub enum Act {
     /// The answer in the setup window: what this program is started with next.
     Setup(&'static str),
     /// Ask for a new version now.
+    Snip,
     LookForUpdate,
     Update,
     ColorPicker,

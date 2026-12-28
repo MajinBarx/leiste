@@ -1131,6 +1131,9 @@ impl App {
                 self.set(|c| c.bar.in_folder(&p, true));
                 self.open(What::Folder, None, None);
             }
+            Msg::Snipped(Ok(Some(c))) => self.copied(c),
+            Msg::Snipped(Ok(None)) => self.say(tr("Screenshot"), tr("Ctrl+V puts it where you want it")),
+            Msg::Snipped(Err(e)) => self.say(tr("That did not work"), &e),
             Msg::Picked(p) => self.picked(p),
         }
     }
@@ -1291,8 +1294,9 @@ impl App {
         // The list of Windows does the job when ours has nothing to show.
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
+        keys::SHOT.store(on && g.shot_key, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips) {
+        if win_only || alt_tab || on && (g.win_key || g.media_keys || g.shot_key || clips) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();

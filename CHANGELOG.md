@@ -2,6 +2,20 @@
 
 What stands under a version becomes the text of its release and is shown in Leiste, in English and German.
 
+## 0.7.5
+
+### New
+
+- Screenshots are built in and no longer need the Snipping Tool. Press Win+Shift+S or Print Screen, then drag an area, click a window, or press Enter for the whole screen.
+- While you choose, the screen stands still, and a magnifier shows the colour under the pointer.
+- The keys can be given back to Windows in the settings, under Shortcuts.
+
+### Neu
+
+- Screenshots sind eingebaut und brauchen das Snipping Tool nicht mehr. Win+Shift+S oder die Druck-Taste drücken, dann einen Bereich ziehen, ein Fenster anklicken oder mit Enter den ganzen Bildschirm nehmen.
+- Beim Auswählen steht der Bildschirm still, und eine Lupe zeigt die Farbe unter der Maus.
+- In den Einstellungen unter Tastenkürzel gibst du die Tasten an Windows zurück.
+
 ## 0.7.1
 
 ### New
