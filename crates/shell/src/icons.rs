@@ -9,6 +9,9 @@ pub static SIZE: AtomicI32 = AtomicI32::new(64);
 /// Pictures that came with notifications.
 pub const FACE: &str = "face:";
 
+/// The folder on the bar.
+pub const FOLDER: &str = "folder:";
+
 /// Pictures to look at closely: only a few of them are kept.
 pub const BIG: &str = "big:";
 
@@ -19,6 +22,9 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     }
     if let Some(p) = key.strip_prefix(BIG) {
         return image::load(p, crate::jobs::BIG).ok().or_else(|| apps::preview(p, 256));
+    }
+    if key == FOLDER {
+        return image::decode(include_bytes!("../res/folder.png"), 128).ok();
     }
     if let Some(p) = key.strip_prefix("wall:") {
         return image::load(p, 280).ok();

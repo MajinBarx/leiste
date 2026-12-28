@@ -1,7 +1,24 @@
-# Changes
+# Änderungen
 
-What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
-those who use Smooth: what they will notice, in plain words.
+Was hier unter einer Version steht, wird zum Text des Releases und erscheint in Leiste beim Update.
+
+## 0.7.0
+
+### Neu
+
+- Leiste ist jetzt ein eigenes Projekt, mit eigenem Namen und Symbol.
+- Updates installieren sich selbst. Abschalten geht unter Einstellungen → Über.
+- Die Looks Klar, Glänzend und Matt, dazu Regler für Schatten, Rand, Glanz und Lichtbrechung.
+- Der Start-Knopf ist wählbar: Tropfen, Windows-Kacheln aus Glas, Punkte oder ein eigenes Bild.
+- Ein Ordner in der Leiste für Apps und Dateien. Einschalten unter Einstellungen → Leiste.
+
+### Entfernt
+
+- KI-Limits, GitHub-Aktivität und Agenten.
+
+# Smooth
+
+Bis hierhin war es [Smooth](https://github.com/fursonek/smooth). Ab hier stehen dessen Änderungen.
 
 ## 0.6.0
 

@@ -75,7 +75,8 @@ fn main() {
         }
         "--install" => end(install::install()),
         "--uninstall" => end(install::uninstall()),
-        "--claude-statusline" => install::claude_line(),
+        // A Claude Code settings file may still name this as its status line: say nothing.
+        "--claude-statusline" => {}
         "--version" => println!("{} {}", smooth_core::APP, env!("CARGO_PKG_VERSION")),
         "--help" | "-h" | "/?" => println!("{HELP}"),
         other => {

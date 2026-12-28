@@ -41,10 +41,12 @@ pub struct GlassStyle {
     pub backdrop: Backdrop,
     pub shadow: CompositionNineGridBrush,
     pub shadow_reach: f32,
+    /// How wide the edge is that bends the wallpaper, and how far it does, in pixels.
+    pub bend: (f32, f32),
 }
 
 impl GlassStyle {
-    pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32) -> Result<GlassStyle> {
+    pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32, refraction: f32) -> Result<GlassStyle> {
         let (reach, corner) = ((34.0 * scale).round(), (22.0 * scale).round());
         let inset = reach + corner;
         let n = (inset * 2.0) as u32 + 2;
@@ -55,7 +57,7 @@ impl GlassStyle {
         let nine = gfx.compositor.CreateNineGridBrush()?;
         nine.SetInsets(inset)?;
         nine.SetSource(layer.brush())?;
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach })
+        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, bend: (14.0 * scale, 30.0 * scale * refraction) })
     }
 }
 
@@ -92,6 +94,9 @@ pub struct Glass {
     props: CompositionPropertySet,
     backdrop: SpriteVisual,
     tint: SpriteVisual,
+    gloss: SpriteVisual,
+    /// The bent edge, for glass made of the wallpaper.
+    lens: RefCell<Option<ContainerVisual>>,
     shadow: SpriteVisual,
     rim: ShapeVisual,
     /// Clipped to the shape; its origin is the overlay's origin.
@@ -144,6 +149,9 @@ impl Glass {
             v.StartAnimation(h!("Size"), &size)?;
             body.Children()?.InsertAtTop(v)?;
         }
+        let gloss = c.CreateSpriteVisual()?;
+        gloss.StartAnimation(h!("Offset"), &pos3)?;
+        body.Children()?.InsertAtTop(&gloss)?;
         let content = c.CreateContainerVisual()?;
         body.Children()?.InsertAtTop(&content)?;
         let above = c.CreateContainerVisual()?;
@@ -170,6 +178,8 @@ impl Glass {
             props,
             backdrop,
             tint,
+            gloss,
+            lens: RefCell::new(None),
             shadow,
             rim,
             content,
@@ -240,6 +250,7 @@ impl Glass {
             self.backdrop.StartAnimation(h!("Offset"), &expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
             self.backdrop.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
         }
+        self.refract(s)?;
         let tint = c.CreateLinearGradientBrush()?;
         tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         tint.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
@@ -247,17 +258,67 @@ impl Glass {
         tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
         self.tint.SetBrush(&tint)?;
 
+        let gloss = c.CreateLinearGradientBrush()?;
+        gloss.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+        gloss.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+        for (at, a) in [(0.0, 1.0), (1.0, 0.0)] {
+            gloss.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(p.gloss.alpha(p.gloss.a * a)))?)?;
+        }
+        self.gloss.SetBrush(&gloss)?;
+        self.gloss.SetIsVisible(p.gloss.a > 0.0)?;
+        self.gloss.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w, Min(g.h / 2, {}))", s.shadow_reach * 0.76)))?)?;
+
         let rim = c.CreateLinearGradientBrush()?;
         rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
         rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim))?)?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.3)))?)?;
+        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.5, ui_color(p.rim.alpha(p.rim.a * 0.25)))?)?;
+        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.7)))?)?;
         self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
 
         self.shadow.SetBrush(&s.shadow)?;
         let r = s.shadow_reach;
         self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
+    }
+
+    /// The compositor has no effect that moves pixels about. So the edge is made of rings, each a copy
+    /// of the wallpaper stretched a little less than the one around it.
+    fn refract(&self, s: &GlassStyle) -> Result<()> {
+        const RINGS: u32 = 10;
+        let c = &self.gfx.compositor;
+        let siblings = self.backdrop.Parent()?.Children()?;
+        if let Some(old) = self.lens.take() {
+            siblings.Remove(&old)?;
+        }
+        let (Backdrop::Wallpaper(wall), (width, far)) = (&s.backdrop, s.bend) else { return Ok(()) };
+        if far <= 0.0 {
+            return Ok(());
+        }
+        let lens = c.CreateContainerVisual()?;
+        let size = self.rim.Size()?;
+        for i in 0..=RINGS {
+            let t = i as f32 / RINGS as f32;
+            let (inset, by) = (width * t, far * (1.0 - t).powi(2));
+            let geo = c.CreateRoundedRectangleGeometry()?;
+            geo.StartAnimation(h!("Offset"), &self.expr(&HSTRING::from(format!("Vector2(g.px - g.w * g.ax + {inset}, g.py - g.h * g.ay + {inset})")))?)?;
+            geo.StartAnimation(h!("Size"), &self.expr(&HSTRING::from(format!("Vector2(Max(g.w - {0}, 0), Max(g.h - {0}, 0))", 2.0 * inset)))?)?;
+            geo.StartAnimation(h!("CornerRadius"), &self.expr(&HSTRING::from(format!("Vector2(Max(Min(g.r, g.h / 2) - {inset}, 0), Max(Min(g.r, g.h / 2) - {inset}, 0))")))?)?;
+            let ring = c.CreateContainerVisual()?;
+            ring.SetSize(size)?;
+            ring.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
+            let v = c.CreateSpriteVisual()?;
+            v.SetSize(size)?;
+            v.SetBrush(wall)?;
+            // Stretched around the middle, so that the edge shows what lies `by` further in.
+            v.StartAnimation(h!("CenterPoint"), &self.expr(h!("Vector3(g.px - g.w * g.ax + g.w / 2, g.py - g.h * g.ay + g.h / 2, 0)"))?)?;
+            v.StartAnimation(h!("Scale"), &self.expr(&HSTRING::from(format!("Vector3(g.w / Max(g.w - 2 * Min({by}, g.w * 0.3), 1), g.h / Max(g.h - 2 * Min({by}, g.h * 0.3), 1), 1)")))?)?;
+            ring.Children()?.InsertAtTop(&v)?;
+            lens.Children()?.InsertAtTop(&ring)?;
+        }
+        siblings.InsertAbove(&lens, &self.backdrop)?;
+        self.lens.replace(Some(lens));
+        Ok(())
     }
 
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {

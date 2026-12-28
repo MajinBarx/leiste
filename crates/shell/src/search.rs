@@ -56,6 +56,11 @@ pub fn place(st: &State, id: &str) -> Option<(char, &'static str, Act)> {
     };
     Some((g::FOLDER, tr("Open file location"), act))
 }
+/// To put something in the folder on the bar or take it out, if there is one.
+pub fn folder(st: &State, item: &str) -> Option<(char, &'static str, Act)> {
+    let inside = st.cfg.bar.folder_items.iter().any(|k| k == item);
+    st.cfg.bar.folder.then(|| if inside { (g::UNPIN, tr("Remove from the folder"), Act::InFolder(item.into(), false)) } else { (g::FOLDER, tr("Put in the folder"), Act::InFolder(item.into(), true)) })
+}
 /// What else can be done with an app: to run it, to have it at hand, to be rid of it.
 pub fn with_app(st: &State, id: &str) -> [Vec<(char, &'static str, Act)>; 3] {
     let mut run = vec![];
@@ -71,6 +76,7 @@ pub fn with_app(st: &State, id: &str) -> [Vec<(char, &'static str, Act)>; 3] {
     v.push(if start { (g::UNPIN, tr("Unpin from Start"), Act::StartPin(id.into(), false)) } else { (g::PIN, tr("Pin to Start"), Act::StartPin(id.into(), true)) });
     let bar = st.pins().iter().any(|p| p == id);
     v.push(if bar { (g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.into())) } else { (g::PIN, tr("Pin to the bar"), Act::Pin(id.into())) });
+    v.extend(folder(st, id));
     let gone = match st.app(id).map_or(&Remove::No, |a| &a.remove) {
         Remove::No => vec![],
         // Steam asks by itself, and the list of Windows has a button of its own.
@@ -210,6 +216,16 @@ mod tests {
         pins_changed(&mut st);
         assert!(can(&st, false) && !can(&st, true));
         assert!(st.results.iter().filter(|h| !matches!(h.act, Act::Launch(_))).all(|h| h.more.is_empty()));
+    }
+    #[test]
+    fn the_folder_is_offered_only_when_it_is_on() {
+        let mut st = state();
+        let offers = |st: &State| with_app(st, "notepad").concat().iter().find_map(|m| if let Act::InFolder(_, on) = m.2 { Some(on) } else { None });
+        assert_eq!(offers(&st), None);
+        st.cfg.bar.folder = true;
+        assert_eq!(offers(&st), Some(true));
+        st.cfg.bar.in_folder("notepad", true);
+        assert_eq!(offers(&st), Some(false));
     }
     #[test]
     fn an_app_can_be_found_and_removed() {

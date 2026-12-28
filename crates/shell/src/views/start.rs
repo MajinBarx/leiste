@@ -4,9 +4,9 @@ use crate::ui::*;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 
-const PAD: f32 = 18.0;
-const COLS: usize = 6;
-const TILE: f32 = 92.0;
+pub const PAD: f32 = 18.0;
+pub const COLS: usize = 6;
+pub const TILE: f32 = 92.0;
 pub const ROWS: usize = 7;
 const ROW: f32 = 50.0;
 /// The card next to the results: its picture, names and button, and a line for everything else that can be done.
@@ -91,12 +91,14 @@ fn recent(st: &State) -> usize {
 }
 
 fn tile(ui: &mut Ui, r: Rect, id: &str) {
-    let name = ui.st.app_name(id);
+    named(ui, r, id, &ui.st.app_name(id), Act::Launch(id.into()), Menu::StartApp(id.into()));
+}
+pub fn named(ui: &mut Ui, r: Rect, id: &str, name: &str, act: Act, menu: Menu) {
     let q = r.inset(4.0, 3.0);
-    ui.spot(q, &name, 16.0, Act::Launch(id.into())).alt = Act::Open(What::Menu(Menu::StartApp(id.into())));
+    ui.spot(q, name, 16.0, act).alt = Act::Open(What::Menu(menu));
     let key = ui.st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str());
     ui.picture(&IconRef::App(key.into()), rect(q.cx() - 20.0, q.y + 12.0, 40.0, 40.0));
-    ui.center(&name, rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), 12.0, 400, ui.c.text);
+    ui.center(name, rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), 12.0, 400, ui.c.text);
 }
 
 pub fn body(ui: &mut Ui) {

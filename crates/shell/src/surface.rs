@@ -8,7 +8,7 @@ use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Color;
-use smooth_core::config::Edge;
+use smooth_core::config::{Bar, Edge};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Spring};
 use std::collections::{BTreeMap, HashMap};
@@ -491,7 +491,7 @@ impl Page {
                     }
                     if fresh {
                         // It stands on the edge of the screen; the mark turns around its middle.
-                        let ground = if s.draw == Drawn::Mark { r.h / 2.0 } else { self.ground(cx, r.h) };
+                        let ground = if s.key == Bar::START { r.h / 2.0 } else { self.ground(cx, r.h) };
                         l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
                     }
                     if fresh && s.magnify {
@@ -572,13 +572,26 @@ impl Page {
         }
         Ok(())
     }
-    /// The mark lies on its side while Start is open.
+    /// The mark turns when Start opens, and back when it closes. Only the dots may end up on their side.
     pub fn turn(&mut self, cx: &Cx, on: bool) -> Result<()> {
         if std::mem::replace(&mut self.turned, on) == on {
             return Ok(());
         }
-        match self.sprites.values().find(|l| l.sprite.draw == Drawn::Mark).and_then(|l| l.pic.as_ref()) {
-            Some((_, l)) => go(&l.visual, h!("RotationAngleInDegrees"), None, if on { 90.0 } else { 0.0 }, cx.motion.panel(), Duration::ZERO),
+        match self.sprites.get(Bar::START).and_then(|l| Some((l.pic.as_ref()?, &l.sprite.draw))) {
+            Some(((_, l), draw)) => go(
+                &l.visual,
+                h!("RotationAngleInDegrees"),
+                None,
+                if !on {
+                    0.0
+                } else if *draw == Drawn::Dots {
+                    90.0
+                } else {
+                    360.0
+                },
+                cx.motion.panel(),
+                Duration::ZERO,
+            ),
             None => Ok(()),
         }
     }

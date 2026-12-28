@@ -1,3 +1,6 @@
 /target/
 *.pdb
 /out/
+/leiste.exe
+/leiste-*.png
+/leiste-*.jpg

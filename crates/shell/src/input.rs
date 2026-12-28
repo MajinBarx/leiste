@@ -550,6 +550,10 @@ impl App {
                 }
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
+            Slide::Shadow => self.set(|c| c.look.shadow = 1.5 * v),
+            Slide::Rim => self.set(|c| c.look.rim = 1.5 * v),
+            Slide::Gloss => self.set(|c| c.look.gloss = v),
+            Slide::Refraction => self.set(|c| c.look.refraction = v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }
@@ -1236,6 +1240,15 @@ impl App {
                 self.last = (sx, sy);
                 self.at_the_edge(n);
                 let (x, y) = self.screens[n].desktop_point(sx, sy);
+                let button = match self.screens[n].hit(&self.st, x, y) {
+                    Some((slot, Some(place))) => self.screens[n].spot(slot, place).filter(|(s, _)| matches!(s.act, Act::Toggle(What::Folder))).map(|(_, r)| r),
+                    _ => None,
+                };
+                // It may come after the stash, which opens on the way over the pill.
+                if let Some(r) = button.filter(|_| self.shown.panel.is_none() || self.soft && self.panel() != Some(&What::Folder)) {
+                    let from = if self.st.cfg.bar.floating_panels { Some(r) } else { self.screens[n].island(Island::Pill) };
+                    self.open_soft(What::Folder, self.screens[n].m.id, from.unwrap_or(r));
+                }
                 let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
                 if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
                     (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
@@ -1250,7 +1263,9 @@ impl App {
     }
     pub fn dropped(&mut self, _h: isize, files: Vec<String>, text: Option<String>) {
         use smooth_core::stash::StashKind;
-        if !files.is_empty() {
+        if !files.is_empty() && self.panel() == Some(&What::Folder) {
+            self.set(|c| files.iter().for_each(|f| c.bar.in_folder(f, true)));
+        } else if !files.is_empty() {
             self.keep(StashKind::Files(files));
         } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {
             self.keep(StashKind::Text(t));

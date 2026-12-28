@@ -70,14 +70,12 @@ pub mod g {
     pub const MORE: char = '\u{E712}';
     pub const LEAF: char = '\u{EC0A}';
     pub const SPEED: char = '\u{EC4A}';
-    pub const CODE: char = '\u{E943}';
     pub const HOME: char = '\u{E80F}';
     pub const HIDE: char = '\u{ED1A}';
     pub const WINDOW: char = '\u{E8A7}';
     pub const FOCUS: char = '\u{F272}';
     pub const TODO: char = '\u{E9D5}';
     pub const STASH: char = '\u{F0E3}';
-    pub const BOLT: char = '\u{E945}';
     pub const SCREEN: char = '\u{E7F4}';
     pub const PLACE: char = '\u{E707}';
     pub const CAST: char = '\u{EC15}';
@@ -139,8 +137,12 @@ pub enum Drawn {
     /// Name to take a letter from while there is no icon.
     Letter(String),
     Dot(Color),
-    /// The mark of Start.
+    /// The mark of the app.
     Mark,
+    /// Four drops around a point.
+    Dots,
+    /// The four panes of Windows, in glass.
+    Panes,
 }
 impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
@@ -148,7 +150,7 @@ impl PartialEq for Drawn {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
-            (Drawn::Mark, Drawn::Mark) => true,
+            (Drawn::Mark, Drawn::Mark) | (Drawn::Dots, Drawn::Dots) | (Drawn::Panes, Drawn::Panes) => true,
             _ => false,
         }
     }
@@ -405,8 +407,9 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
-        // Four drops around a point.
-        Drawn::Mark => {
+        Drawn::Mark => draw_mark(p, c, r.center(r.w * 0.76, r.h * 0.76)),
+        Drawn::Panes => draw_panes(p, c, r.center(r.w * 0.84, r.h * 0.84)),
+        Drawn::Dots => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
                 let s = r.h * 0.285;
                 let q = rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s);
@@ -414,6 +417,30 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
             }
         }
     }
+}
+/// One window of four panes, lit from above.
+fn draw_panes(p: &Painter, c: &Palette, r: Rect) {
+    let (gap, line) = (r.h * 0.09, r.h * 0.035);
+    let s = (r.h - gap) / 2.0;
+    let light = |k: f32| c.accent.mix(Color::WHITE, k);
+    for (row, (top, bottom)) in [(0.36, 0.12), (0.12, 0.0)].into_iter().enumerate() {
+        for col in 0..2 {
+            let q = rect(r.x + col as f32 * (s + gap), r.y + row as f32 * (s + gap), s, s);
+            p.fill_gradient(q, s * 0.2, &[(0.0, light(top)), (1.0, light(bottom))], false);
+            p.fill_gradient(rect(q.x, q.y, s, s * 0.5), s * 0.2, &[(0.0, Color::WHITE.alpha(0.3)), (1.0, Color::WHITE.alpha(0.0))], false);
+            p.stroke(q.inset(line / 2.0, line / 2.0), s * 0.2 - line / 2.0, line, Color::WHITE.alpha(0.38));
+        }
+    }
+}
+/// The mark of the app: an L whose foot is the bar, with a drop above it.
+pub fn draw_mark(p: &Painter, c: &Palette, r: Rect) {
+    // Drawn on a field of 200, which is as high as the L.
+    let k = r.h / 200.0;
+    let x = r.cx() - 76.0 * k;
+    p.fill(rect(x, r.y, 56.0 * k, r.h), 28.0 * k, c.text);
+    p.fill(rect(x, r.y + 144.0 * k, 152.0 * k, 56.0 * k), 28.0 * k, c.text);
+    // Towards the text colour, so that a dark accent still stands out from the glass.
+    p.circle(x + 112.0 * k, r.y + 88.0 * k, 32.0 * k, c.accent.mix(c.text, 0.45));
 }
 
 /// `1,5 GB` style, short.

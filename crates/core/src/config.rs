@@ -26,28 +26,12 @@ choice!(
     Hide { Never, Covered, Always }
 );
 choice!(
-    /// Which limit of an account stands for all of them.
-    Number { Fullest, Session, Week }
-);
-choice!(
-    /// What the numbers and rings of the AI limits stand for.
-    Count { Left, Used }
-);
-choice!(
-    /// How much of the AI limits the bar shows: only rings, one inside the other, or also words.
-    Detail { Rings, Numbers, Names }
-);
-choice!(
-    /// Which news of the agents in T3 Code the pill tells: none, only when one cannot go on alone, or also when one is done.
-    Agents { Off, Needed, All }
-);
-choice!(
-    /// Where an AI account is shown.
-    Seat { Bar, Panel, Hidden }
-);
-choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
+);
+choice!(
+    /// What the Start button shows. `Picture` is the one under `Bar::START` in `icons`.
+    StartMark { Drop, Windows, Dots, Picture }
 );
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
@@ -99,8 +83,6 @@ pub enum Island {
     Cpu,
     Disk,
     Network,
-    Ai,
-    Github,
     ScreenTime,
     Wallpaper,
     Tray,
@@ -108,21 +90,8 @@ pub enum Island {
 }
 
 impl Island {
-    pub const ALL: &'static [Island] = &[
-        Island::Status,
-        Island::Pill,
-        Island::Apps,
-        Island::Memory,
-        Island::Cpu,
-        Island::Disk,
-        Island::Network,
-        Island::Ai,
-        Island::Github,
-        Island::ScreenTime,
-        Island::Wallpaper,
-        Island::Tray,
-        Island::ShowDesktop,
-    ];
+    pub const ALL: &'static [Island] =
+        &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::ScreenTime, Island::Wallpaper, Island::Tray, Island::ShowDesktop];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
@@ -141,7 +110,6 @@ pub struct Config {
     pub alerts: Alerts,
     pub games: Games,
     pub feeds: Feeds,
-    pub ai: Ai,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -162,6 +130,8 @@ pub struct General {
     pub welcomed: bool,
     /// Ask GitHub for new versions.
     pub updates: bool,
+    /// Install them without being asked.
+    pub auto_update: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -171,6 +141,14 @@ pub struct Look {
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
+    /// Strength of the shadow under the glass: 0 (none) – 1.5.
+    pub shadow: f32,
+    /// Strength of the bright line around the glass: 0 (none) – 1.5.
+    pub rim: f32,
+    /// Light on the upper edge of the glass: 0 (none) – 1.
+    pub gloss: f32,
+    /// How far glass made of the wallpaper bends it at its edges: 0 (not at all) – 1.
+    pub refraction: f32,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
     pub font: String,
@@ -180,10 +158,17 @@ pub struct Look {
     pub album_colour: bool,
 }
 
+/// Islands of other versions are skipped, so that one of them does not cost the whole order.
+fn known<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Island>, D::Error> {
+    let all = Vec::<toml::Value>::deserialize(d)?;
+    Ok(all.into_iter().filter_map(|v| v.try_into().ok()).collect())
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
     pub edge: Edge,
+    #[serde(deserialize_with = "known")]
     pub order: Vec<Island>,
     pub all_screens: bool,
     /// Only with a bar on every screen.
@@ -195,6 +180,7 @@ pub struct Bar {
     pub reserve_space: bool,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
+    pub start: StartMark,
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
@@ -204,6 +190,10 @@ pub struct Bar {
     pub hidden_apps: Vec<String>,
     pub icons: BTreeMap<String, String>,
     pub start_pins: Option<Vec<String>>,
+    /// A button next to Start that opens the user's own folder.
+    pub folder: bool,
+    /// What is in it: app ids and paths. The files themselves stay where they are.
+    pub folder_items: Vec<String>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
 }
@@ -223,6 +213,18 @@ impl Bar {
 }
 
 impl Bar {
+    /// Put something in the folder, or take it out again.
+    pub fn in_folder(&mut self, item: &str, on: bool) {
+        // Windows does not tell paths apart by their case.
+        let same = |k: &String| k.to_lowercase() == item.to_lowercase();
+        if !on {
+            self.folder_items.retain(|k| !same(k));
+        } else if !self.folder_items.iter().any(same) {
+            self.folder_items.push(item.to_owned());
+        }
+    }
+    /// Among `icons`: the picture chosen for the Start button.
+    pub const START: &str = "start:";
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
 }
@@ -263,7 +265,6 @@ pub struct Alerts {
     pub in_pill: bool,
     pub codes: bool,
     pub seconds: u32,
-    pub agents: Agents,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
     pub muted: Vec<String>,
@@ -279,27 +280,8 @@ pub struct Games {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Feeds {
-    pub github: String,
     pub calendars: Vec<String>,
     pub clipboard: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Ai {
-    /// Read what T3 Code knows.
-    pub t3: bool,
-    /// Read what the Claude app and Claude Code tell.
-    pub claude: bool,
-    pub codex: bool,
-    /// Files and https addresses with numbers of one's own.
-    pub sources: Vec<String>,
-    pub number: Number,
-    pub count: Count,
-    pub detail: Detail,
-    pub warn: bool,
-    /// By account. For the others see `usage::seats`.
-    pub accounts: BTreeMap<String, Seat>,
 }
 
 impl Default for General {
@@ -317,7 +299,30 @@ impl Default for General {
             week_starts_monday: true,
             welcomed: false,
             updates: true,
+            auto_update: true,
         }
+    }
+}
+/// The sliders of the glass, all at once.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Finish {
+    pub tint: f32,
+    pub shadow: f32,
+    pub rim: f32,
+    pub gloss: f32,
+    pub refraction: f32,
+}
+impl Finish {
+    pub const CLEAR: Finish = Finish { tint: 0.3, shadow: 0.4, rim: 0.6, gloss: 0.0, refraction: 0.5 };
+    pub const GLOSSY: Finish = Finish { tint: 0.32, shadow: 0.8, rim: 1.35, gloss: 0.7, refraction: 1.0 };
+    pub const MATTE: Finish = Finish { tint: 0.8, shadow: 0.5, rim: 0.3, gloss: 0.0, refraction: 0.0 };
+}
+impl Look {
+    pub fn finish(&self) -> Finish {
+        Finish { tint: self.tint, shadow: self.shadow, rim: self.rim, gloss: self.gloss, refraction: self.refraction }
+    }
+    pub fn set_finish(&mut self, f: Finish) {
+        (self.tint, self.shadow, self.rim, self.gloss, self.refraction) = (f.tint, f.shadow, f.rim, f.gloss, f.refraction);
     }
 }
 impl Default for Look {
@@ -325,7 +330,11 @@ impl Default for Look {
         Self {
             theme: Theme::Auto,
             glass: Glass::Live,
-            tint: 0.62,
+            tint: 0.32,
+            shadow: 1.0,
+            rim: 1.0,
+            gloss: 0.0,
+            refraction: 0.5,
             accent: String::new(),
             font: String::new(),
             style: MotionStyle::Springy,
@@ -340,13 +349,14 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Status, Pill, Apps],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
             hide: Hide::Never,
             reserve_space: true,
             icon_size: 26.0,
+            start: StartMark::Drop,
             magnify: true,
             middle_click_closes: false,
             labels: true,
@@ -355,6 +365,8 @@ impl Default for Bar {
             hidden_apps: vec![],
             icons: BTreeMap::new(),
             start_pins: None,
+            folder: false,
+            folder_items: vec![],
             tray_pins: vec![],
         }
     }
@@ -376,7 +388,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, shots: true, muted: vec![] }
     }
 }
 impl Default for Games {
@@ -386,24 +398,10 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true }
+        Self { calendars: vec![], clipboard: true }
     }
 }
 
-impl Default for Ai {
-    fn default() -> Self {
-        Self { t3: true, claude: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
-    }
-}
-impl Ai {
-    /// What to show for a limit of which this share, 0–1, is used.
-    pub fn shown(&self, used: f32) -> f32 {
-        match self.count {
-            Count::Left => 1.0 - used,
-            Count::Used => used,
-        }
-    }
-}
 impl Config {
     /// One bad value must not throw away the whole file, so each section is read on its own.
     pub fn parse(text: &str) -> Config {
@@ -434,7 +432,6 @@ impl Config {
             alerts: section(&t, "alerts"),
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
-            ai: section(&t, "ai"),
         };
         c.repair();
         c
@@ -455,7 +452,12 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
-        self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.32 };
+        let within = |v: f32, max: f32, usual: f32| if v.is_finite() { v.clamp(0.0, max) } else { usual };
+        self.look.shadow = within(self.look.shadow, 1.5, 1.0);
+        self.look.rim = within(self.look.rim, 1.5, 1.0);
+        self.look.gloss = within(self.look.gloss, 1.0, 0.0);
+        self.look.refraction = within(self.look.refraction, 1.0, 0.5);
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
@@ -482,12 +484,28 @@ mod tests {
     use super::*;
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
-        let mut c = Config::parse("[bar]\nmagnify = false");
+        let mut c = Config::parse("[bar]\nmagnify = false\nstart = \"windows\"");
+        assert_eq!(c.bar.start, StartMark::Windows);
         assert!(!c.bar.middle_click_closes);
         c.bar.middle_click_closes = true;
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert!(saved.bar.middle_click_closes);
         assert!(!saved.bar.magnify);
+    }
+
+    #[test]
+    fn the_folder_keeps_each_thing_once() {
+        let mut c = Config::default();
+        assert!(!c.bar.folder);
+        c.bar.folder = true;
+        for i in ["notepad", r"C:\a.txt", r"c:\A.TXT"] {
+            c.bar.in_folder(i, true);
+        }
+        let mut c = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert!(c.bar.folder);
+        assert_eq!(c.bar.folder_items, ["notepad", r"C:\a.txt"]);
+        c.bar.in_folder(r"C:\A.txt", false);
+        assert_eq!(c.bar.folder_items, ["notepad"]);
     }
 
     #[test]
@@ -532,16 +550,17 @@ mod tests {
     #[test]
     fn one_bad_value_costs_one_value() {
         let c = Config::parse("[look]\ntint = \"lots\"\nglass = \"solid\"\n[general]\nname = \"Ola\"\nsize = \"gigantic\"\n[bar]\norder = [\"cpu\", \"cpu\"]\n");
-        assert_eq!((c.look.glass, c.look.tint, c.general.name.as_str(), c.general.size), (Glass::Solid, 0.62, "Ola", Size::Normal));
+        assert_eq!((c.look.glass, c.look.tint, c.general.name.as_str(), c.general.size), (Glass::Solid, 0.32, "Ola", Size::Normal));
         for must in [Island::Pill, Island::Apps, Island::Status] {
             assert_eq!(c.bar.order.iter().filter(|i| **i == must).count(), 1);
         }
         assert_eq!(Config::parse("not toml ["), Config::default());
     }
     #[test]
-    fn limits_count_down_unless_told_otherwise() {
-        let ai = |s: &str| Config::parse(s).ai;
-        assert_eq!((ai("").shown(0.25), ai("[ai]\ncount = \"used\"\n").shown(0.25)), (0.75, 0.25));
+    fn settings_of_removed_features_still_load() {
+        let c = Config::parse("[bar]\norder = [\"github\", \"cpu\", \"ai\", \"apps\"]\n[ai]\nt3 = true\n[alerts]\nagents = \"all\"\nseconds = 9\n[feeds]\ngithub = \"ada\"\n");
+        assert_eq!(c.bar.order, [Island::Status, Island::Cpu, Island::Pill, Island::Apps]);
+        assert_eq!(c.alerts.seconds, 9);
     }
     #[test]
     fn a_broken_file_is_kept() {
@@ -553,9 +572,23 @@ mod tests {
         let _ = (std::fs::remove_file(p), std::fs::remove_file(copy));
     }
     #[test]
+    fn a_finish_survives_the_file() {
+        for f in [Finish::CLEAR, Finish::GLOSSY, Finish::MATTE] {
+            let mut c = Config::default();
+            c.look.set_finish(f);
+            // Otherwise the settings would no longer show it as chosen.
+            assert_eq!(Config::parse(&toml::to_string(&c).unwrap()).look.finish(), f);
+        }
+    }
+    #[test]
     fn values_are_clamped() {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
+        assert_eq!(c.look.shadow, 1.0);
+        assert_eq!(Config::parse("[look]\nshadow = 9.0\n").look.shadow, 1.5);
+        assert_eq!(Config::parse("[look]\nshadow = -1.0\n").look.shadow, 0.0);
+        let l = Config::parse("[look]\nrim = 9.0\ngloss = nan\nrefraction = -2.0\n[bar]\nstart = \"dots\"\n");
+        assert_eq!((l.look.rim, l.look.gloss, l.look.refraction, l.bar.start), (1.5, 0.0, 0.0, StartMark::Dots));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
     }
 }
