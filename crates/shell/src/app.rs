@@ -613,7 +613,10 @@ impl App {
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
-                if self.soft {
+                if self.soft && self.shown.menu.is_some() {
+                    // The pointer is in the menu of what is open, so that stays until the menu is gone.
+                    self.after(Tick::Unhover, 260);
+                } else if self.soft {
                     self.close(false);
                 }
             }
@@ -972,6 +975,11 @@ impl App {
                 self.bubble.0 = h;
                 if self.bubble.1.window(Instant::now()) {
                     self.instead_of_bubble();
+                }
+            }
+            Msg::Windows(wins::Change::Banner(h)) => {
+                if self.tells_notes() {
+                    wins::hide_banner(h);
                 }
             }
             Msg::Windows(wins::Change::Taskbar) => {
@@ -1465,6 +1473,10 @@ impl App {
 
     /// Step aside on screens where something covers everything; respect the Start and switcher preferences in games.
     pub fn look_around(&mut self) {
+        if self.game && crate::snip::open() {
+            // Choosing a part of the picture is not leaving the game.
+            return self.after(Tick::Look, 400);
+        }
         let foreground = wins::foreground();
         // Start takes focus from the game. Keep checking the window it will return to.
         let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
@@ -1855,6 +1867,11 @@ impl App {
             }
         }
         self.dirty |= topic::NOTES;
+    }
+    /// Whether the pill tells what is new, so that Windows need not. Where nobody would see the pill, Windows goes on.
+    fn tells_notes(&self) -> bool {
+        let seen = self.visible && !self.game && self.screens.iter().any(|s| !self.covered.contains(&s.m.id));
+        seen && self.to.notes.is_some() && !self.st.notes_denied && self.st.cfg.alerts.in_pill
     }
     pub fn quiet(&self) -> bool {
         self.st.cfg.alerts.do_not_disturb || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none())

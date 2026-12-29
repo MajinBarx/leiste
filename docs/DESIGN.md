@@ -129,6 +129,10 @@ Not everything that changes the volume is a key. A gesture on the touchpad goes 
 appears and the volume changes at the same moment, the window is hidden and the pill speaks instead (`core/bubble.rs`). One without the other is
 somebody else's business: a program that sets the volume by itself, or the brightness, which has the same window.
 
+The window that Windows pops its notifications up in is hidden the same way while the pill shows them, or each would come twice. No setting of
+Windows is changed, and the next one shows by itself once Leiste is gone. In a game, over a video on the only screen with a bar, or with "Show in
+the pill" off, it stays.
+
 ## Handing on the keyboard
 
 Start needs the keyboard, so its window is the one in front when something is launched from it. Windows lets a program we start take over from there,

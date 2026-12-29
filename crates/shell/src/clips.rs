@@ -294,8 +294,10 @@ impl App {
 
     /// Choose a part of the screen. It goes to the clipboard, and from there to the pill like any other screenshot.
     pub fn snip(&mut self, what: Snip) {
-        // A window to choose in would push a game off the screen, so there it is all of it, at once.
-        let whole = self.game.then(|| wins::fullscreen(wins::foreground()).unwrap_or_else(|| self.here()));
+        // A game that has the screen to itself would be minimised by a window to choose in, and a video of one begins at
+        // once. There it is all of the screen.
+        let at_once = self.game && (what == Snip::Video || wins::game_running());
+        let whole = at_once.then(|| wins::fullscreen(wins::foreground()).unwrap_or_else(|| self.here()));
         // Our own panel should not be in the picture.
         let wait = if self.shown.panel.is_some() || self.shown.menu.is_some() { 350 } else { 0 };
         self.close(false);

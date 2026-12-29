@@ -2,6 +2,26 @@
 
 What stands under a version becomes the text of its release and is shown in Leiste, in English and German.
 
+## 0.7.8
+
+### Better
+
+- In full-screen games you can now choose the area for a screenshot, or press Enter for the whole screen. Games in exclusive full screen still take the whole screen at once, as they would be minimised otherwise.
+
+### Fixed
+
+- Notifications no longer appear twice. While the pill shows them, the window of Windows stays away. To get that one back, turn off "Show in the pill" in the settings.
+- The right-click menu on the preview of a screenshot stays open until you choose something.
+
+### Besser
+
+- In Vollbildspielen kannst du jetzt den Bereich für einen Screenshot auswählen oder mit Enter den ganzen Bildschirm nehmen. Bei Spielen im exklusiven Vollbild wird weiterhin sofort der ganze Bildschirm aufgenommen, weil sie sonst minimiert würden.
+
+### Behoben
+
+- Benachrichtigungen erscheinen nicht mehr doppelt. Solange die Pille sie zeigt, bleibt das Fenster von Windows weg. Willst du es zurück, schalte in den Einstellungen „In der Pille zeigen“ aus.
+- Das Rechtsklick-Menü auf der Vorschau eines Screenshots bleibt offen, bis du etwas auswählst.
+
 ## 0.7.7
 
 ### New

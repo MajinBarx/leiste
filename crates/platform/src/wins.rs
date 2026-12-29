@@ -541,6 +541,33 @@ pub fn hide_bubble(h: isize) {
     }
 }
 
+/// Where Windows pops up its notifications: at the right edge, and small. It may not have a height yet. Other surfaces of
+/// the same process are taller, like the list of notifications, or stay in a corner with a single pixel.
+fn banner_size(r: RECT, screen: RECT) -> bool {
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    r.right == screen.right && w > 1 && w * 2 < screen.right - screen.left && h * 3 < (screen.bottom - screen.top) * 2
+}
+fn is_banner(h: HWND) -> bool {
+    unsafe {
+        let mut r = RECT::default();
+        let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        class(h) == "Windows.UI.Core.CoreWindow"
+            && GetWindowRect(h, &mut r).is_ok()
+            && GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut m).as_bool()
+            && banner_size(r, m.rcMonitor)
+            && process_path(pid(h)).is_some_and(|p| file_stem(&p).eq_ignore_ascii_case("ShellExperienceHost"))
+    }
+}
+/// Hide it, if it is still what it was. Windows shows it again by itself for the next one, whether we are there or not.
+pub fn hide_banner(h: isize) {
+    let h = hwnd(h);
+    unsafe {
+        if IsWindowVisible(h).as_bool() && is_banner(h) {
+            let _ = ShowWindowAsync(h, SW_HIDE);
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Change {
     /// Something appeared, disappeared, moved between desktops, was dropped somewhere or minimised.
@@ -553,6 +580,8 @@ pub enum Change {
     Taskbar,
     /// A window like the one Windows shows the volume in; which one.
     Bubble(isize),
+    /// The window Windows shows a notification in; which one.
+    Banner(isize),
 }
 
 /// Report `Change::Moved` as well.
@@ -588,6 +617,7 @@ pub fn watch(post: Post<Change>) {
                 MOVED.set(Some(now));
                 Change::Moved
             }
+            EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED if is_banner(h) => Change::Banner(id(h)),
             EVENT_OBJECT_SHOW => {
                 match class(h).as_str() {
                     "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
@@ -688,6 +718,16 @@ mod tests {
             DestroyWindow(w).unwrap();
             assert!(icon(id(w)).is_none(), "gone");
         }
+    }
+    #[test]
+    fn only_a_notification_is_a_banner() {
+        let r = |left, top, right, bottom| RECT { left, top, right, bottom };
+        let screen = r(0, 0, 2560, 1440);
+        assert!(banner_size(r(2164, 1288, 2560, 1440), screen));
+        assert!(banner_size(r(2164, 1440, 2560, 1440), screen), "just before it slides in");
+        assert!(!banner_size(r(2164, 0, 2560, 1392), screen), "the list of notifications");
+        assert!(!banner_size(r(0, 0, 1, 1), screen));
+        assert!(!banner_size(screen, screen));
     }
     #[test]
     fn a_program_windows_never_saw_as_a_game_is_not_listed() {

@@ -340,13 +340,17 @@ pub fn sample(drag: bool, want: Want, accent: Color, k: f32) -> Result<Pixels> {
 }
 
 static OPEN: AtomicBool = AtomicBool::new(false);
+/// Is somebody choosing right now?
+pub fn open() -> bool {
+    OPEN.load(SeqCst)
+}
 /// What was taken last, where it is on the desktop.
 static LAST: Mutex<Option<Area>> = Mutex::new(None);
 
 /// The same area as last time, as it looks now. `None` if there is none, or no longer a screen there.
 pub fn again() -> Option<Pixels> {
     let last = (*LAST.lock().unwrap())?;
-    (!OPEN.load(SeqCst) && last.within(desk(&util::monitors())) == Some(last)).then(|| freeze(last)).flatten()
+    (!open() && last.within(desk(&util::monitors())) == Some(last)).then(|| freeze(last)).flatten()
 }
 /// All of one screen.
 pub fn screen(id: isize) -> Option<Area> {
