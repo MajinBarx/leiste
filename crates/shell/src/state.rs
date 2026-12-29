@@ -149,6 +149,7 @@ pub enum Snip {
     Text,
     /// The area of last time, without asking.
     Again,
+    Video,
 }
 /// What happens when something is clicked.
 #[derive(Clone)]
@@ -232,6 +233,8 @@ pub enum Act {
     Setup(&'static str),
     /// Ask for a new version now.
     Snip(Snip),
+    /// Film a part of the screen, or stop doing so.
+    Record,
     /// Copy the text in this picture.
     ReadText(String),
     LookForUpdate,
@@ -286,6 +289,8 @@ pub enum To {
     /// Whoever sent it.
     Sender,
     Update,
+    /// Where this file is.
+    File(String),
 }
 
 /// What is known about new versions.
@@ -341,6 +346,7 @@ pub enum Pill {
     Toast,
     Shot,
     Code,
+    Recording,
     Timer,
     Media,
     /// When it starts, and its title.
@@ -411,6 +417,8 @@ pub struct State {
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
     pub timer: Option<Timer>,
+    /// Since when the screen is being filmed.
+    pub recording: Option<Instant>,
 
     // The interface itself.
     pub tab: Tab,
@@ -499,6 +507,7 @@ impl State {
             wallpapers: vec![],
             recent: vec![],
             timer: None,
+            recording: None,
             tab: Tab::Stash,
             day: Date::of(now),
             month: false,
@@ -604,6 +613,8 @@ impl State {
             Pill::Toast
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
+        } else if self.recording.is_some() {
+            Pill::Recording
         } else if self.timer.is_some() {
             Pill::Timer
         } else if self.track.as_ref().is_some_and(|t| t.playing) {

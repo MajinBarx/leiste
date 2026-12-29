@@ -1,4 +1,5 @@
 //! Work done away from the interface: files, network, pictures. Each job sends its result back.
+use crate::snip::Want;
 use crate::state::Snip;
 use smooth_core::color::Color;
 use smooth_core::date::{self, Date};
@@ -66,6 +67,10 @@ pub enum Msg {
     Snipped(Result<Option<Copied>, String>),
     /// The text of a picture is on the clipboard, if there was any.
     Read(Result<String, String>),
+    /// A video has begun, with sound or without.
+    Filming(bool),
+    /// It is done: the file, and whether it got as far as it should; or what went wrong.
+    Filmed(Result<(String, bool), String>),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
 }
@@ -161,14 +166,37 @@ pub fn clips(link: &Link) -> Sender<()> {
     tx
 }
 /// Take a screenshot in `wait`, when what is closing now has gone. `keep`: remember it like other copied things.
-pub fn snip(link: &Link, accent: Color, keep: bool, wait: std::time::Duration, what: Snip) {
+/// `whole`: all of this screen, without asking.
+pub fn snip(link: &Link, accent: Color, keep: bool, sound: bool, wait: std::time::Duration, what: Snip, whole: Option<isize>) {
     let link = link.clone();
     thread("screenshot", move || {
         std::thread::sleep(wait);
-        let again = (what == Snip::Again).then(crate::snip::again).flatten().map(|p| (p, false));
-        match again.map_or_else(|| crate::snip::choose(accent, what == Snip::Text), |a| Ok(Some(a))) {
-            Ok(Some((p, true))) => read_text(&link, &p),
-            Ok(Some((p, false))) => finished(&link, p, keep),
+        if let Some(p) = (what == Snip::Again).then(crate::snip::again).flatten() {
+            return finished(&link, p, keep);
+        }
+        if let Some(a) = whole.and_then(crate::snip::screen) {
+            if what == Snip::Video {
+                // Heard before it begins, so that it is not in the video.
+                os::util::beep(true);
+                std::thread::sleep(Duration::from_millis(600));
+                return film(&link, a, sound);
+            }
+            return match crate::snip::take(a) {
+                Some(p) => finished(&link, p, keep),
+                None => link.send(Msg::Snipped(Err(String::new()))),
+            };
+        }
+        let want = match what {
+            Snip::Text => Want::Text,
+            Snip::Video => Want::Video,
+            Snip::Area | Snip::Again => Want::Picture,
+        };
+        match crate::snip::choose(accent, want, sound) {
+            Ok(Some(c)) => match c.want {
+                Want::Text => read_text(&link, &c.picture),
+                Want::Picture => finished(&link, c.picture, keep),
+                Want::Video => film(&link, c.at, c.sound),
+            },
             Ok(None) => {}
             Err(e) => link.send(Msg::Snipped(Err(e.message()))),
         }
@@ -180,6 +208,22 @@ fn finished(link: &Link, p: Pixels, keep: bool) {
     // Ours, so that it is not taken for something new.
     let ok = os::clipboard::write(link.host, &os::clipboard::Clip::Image(p));
     link.send(Msg::Snipped(if ok || kept.is_some() { Ok(kept) } else { Err(String::new()) }));
+}
+/// Films until it is told to stop. The file stays in the user's videos, and is on the clipboard.
+fn film(link: &Link, a: crate::snip::Area, sound: bool) {
+    let done = (|| {
+        if !os::record::possible() {
+            return Err(tr("Windows needs its Media Feature Pack for that").to_string());
+        }
+        let dir = os::apps::videos().unwrap_or_else(|| data_dir().join("videos"));
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join(format!("{} {}.mp4", tr("Recording"), date::stamp(os::util::local_now())));
+        let whole = os::record::record((a.0, a.1, a.2, a.3), &path, sound, || link.send(Msg::Filming(sound))).map_err(|e| e.message())?;
+        let path = path.to_string_lossy().into_owned();
+        os::clipboard::write(link.host, &os::clipboard::Clip::Files(vec![path.clone()]));
+        Ok((path, whole))
+    })();
+    link.send(Msg::Filmed(done));
 }
 fn read_text(link: &Link, p: &Pixels) {
     link.send(Msg::Read(match os::ocr::read(p) {

@@ -516,6 +516,9 @@ impl App {
         } else if home && playing {
             self.after(Tick::Second, 1000);
         }
+        if let Some(t) = self.st.recording {
+            self.after(Tick::Second, 1002 - t.elapsed().subsec_millis() as u64);
+        }
         // When does what the pill shows run out?
         let now = Instant::now();
         let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
@@ -782,6 +785,7 @@ impl App {
                 }
             }
             Ev::Ending => {
+                os::record::finish(Duration::from_secs(4));
                 self.screen_time();
                 self.save();
             }
@@ -1131,6 +1135,13 @@ impl App {
                 self.set(|c| c.bar.in_folder(&p, true));
                 self.open(What::Folder, None, None);
             }
+            Msg::Snipped(r) if self.game => {
+                // Nothing of ours is on the screen that could tell.
+                util::beep(r.is_ok());
+                if let Ok(Some(c)) = r {
+                    self.copied(c);
+                }
+            }
             Msg::Snipped(Ok(Some(c))) => self.copied(c),
             Msg::Snipped(Ok(None)) => self.say(tr("Screenshot"), tr("Ctrl+V puts it where you want it")),
             Msg::Snipped(Err(e)) => self.say(tr("That did not work"), &e),
@@ -1140,6 +1151,30 @@ impl App {
                 self.copied(crate::jobs::Copied { kind: StashKind::Text(t), picture: None, small: None });
             }
             Msg::Read(Err(e)) => self.say(tr("That did not work"), &e),
+            Msg::Filming(sound) => {
+                st.recording = Some(Instant::now());
+                self.cancel(Tick::Second);
+                self.dirty |= topic::PILL | topic::TIMER;
+                // The next one begins with the same choice.
+                self.set(|c| c.general.record_sound = sound);
+            }
+            Msg::Filmed(r) => {
+                st.recording = None;
+                if self.game {
+                    util::beep(r.is_ok());
+                }
+                self.dirty |= topic::PILL | topic::TIMER;
+                match r {
+                    Ok((path, whole)) => {
+                        self.copied(crate::jobs::Copied { kind: StashKind::Files(vec![path.clone()]), picture: None, small: None });
+                        self.say(if whole { tr("Recording saved") } else { tr("The recording ended early") }, tr("Click to see the file"));
+                        if let Some(t) = &mut self.st.toast {
+                            t.to = To::File(path);
+                        }
+                    }
+                    Err(e) => self.say(tr("That did not work"), &e),
+                }
+            }
             Msg::Picked(p) => self.picked(p),
         }
     }
@@ -1300,9 +1335,11 @@ impl App {
         // The list of Windows does the job when ours has nothing to show.
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
-        keys::SHOT.store(on && g.shot_key, Relaxed);
+        // In a game too, or Windows would open its Snipping Tool there.
+        let shot = !self.run.trial && g.shot_key;
+        keys::SHOT.store(shot, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || g.shot_key || clips) {
+        if win_only || alt_tab || shot || on && (g.win_key || g.media_keys || clips) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -2015,7 +2052,7 @@ impl App {
         let Some(v) = self.st.update.newer().map(|r| r.version) else { return };
         let looking = asked || matches!(self.panel(), Some(What::Update));
         let auto = self.st.cfg.general.auto_update;
-        if auto && (looking || self.game || self.panel().is_some() || crate::draw::open()) {
+        if auto && (looking || self.game || self.panel().is_some() || crate::draw::open() || os::record::on()) {
             // The bar is gone for a moment, so not under somebody's hands.
             return self.later(Tick::Update, 30 * 60_000);
         }
@@ -2041,9 +2078,7 @@ impl App {
 
     fn timer_done(&mut self) {
         let Some(t) = self.st.timer.take() else { return };
-        unsafe {
-            let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONASTERISK);
-        }
+        util::beep(true);
         let len = smooth_core::i18n::exact(t.total);
         self.say(if t.focus { tr("Focus is over") } else { tr("Time is up") }, &len);
         self.dirty |= topic::TIMER;
@@ -2154,6 +2189,7 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        os::record::finish(Duration::from_secs(5));
         self.screen_time();
         self.save();
         audio::stop_listening();

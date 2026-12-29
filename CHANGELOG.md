@@ -2,6 +2,22 @@
 
 What stands under a version becomes the text of its release and is shown in Leiste, in English and German.
 
+## 0.7.7
+
+### New
+
+- Screen recording: press Win+Shift+R, choose an area, a window or the whole screen, and stop it in the pill. The video is saved as an MP4 in your Videos folder and is on the clipboard.
+- The sound of the computer is recorded too. Press S while choosing to leave it out. The microphone is never recorded.
+- Screenshots and recordings also work in full-screen games. There they take the whole screen at once, and a sound tells you so.
+- A button for recording in the quick settings. Night light, Cast and Accessibility have made room for it.
+
+### Neu
+
+- Bildschirmaufnahme: Win+Umschalt+R drücken, einen Bereich, ein Fenster oder den ganzen Bildschirm wählen und in der Pille beenden. Das Video liegt als MP4 in deinem Videos-Ordner und in der Zwischenablage.
+- Der Ton des PCs wird mit aufgenommen. Mit S lässt du ihn beim Auswählen weg. Das Mikrofon wird nie aufgenommen.
+- Screenshots und Aufnahmen gehen auch in Vollbildspielen. Dort wird sofort der ganze Bildschirm genommen, und ein Ton sagt dir Bescheid.
+- Ein Knopf für die Aufnahme in den Schnelleinstellungen. Nachtmodus, Übertragen und Barrierefreiheit haben dafür Platz gemacht.
+
 ## 0.7.6
 
 ### New

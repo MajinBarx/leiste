@@ -17,7 +17,7 @@ use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::stash::{is_shot, Picture, Sort, StashKind};
 use smooth_platform::image::Pixels;
-use smooth_platform::{clipboard, keys, util, wins};
+use smooth_platform::{clipboard, keys, record, util, wins};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -294,10 +294,19 @@ impl App {
 
     /// Choose a part of the screen. It goes to the clipboard, and from there to the pill like any other screenshot.
     pub fn snip(&mut self, what: Snip) {
+        // A window to choose in would push a game off the screen, so there it is all of it, at once.
+        let whole = self.game.then(|| wins::fullscreen(wins::foreground()).unwrap_or_else(|| self.here()));
         // Our own panel should not be in the picture.
         let wait = if self.shown.panel.is_some() || self.shown.menu.is_some() { 350 } else { 0 };
         self.close(false);
-        crate::jobs::snip(&self.link, self.st.accent, self.st.cfg.feeds.clipboard, Duration::from_millis(wait), what);
+        crate::jobs::snip(&self.link, self.st.accent, self.st.cfg.feeds.clipboard, self.st.cfg.general.record_sound, Duration::from_millis(wait), what, whole);
+    }
+    pub fn record(&mut self) {
+        if record::on() {
+            record::stop();
+        } else {
+            self.snip(Snip::Video);
+        }
     }
 
     // A screenshot on offer.

@@ -1,6 +1,6 @@
 //! Taking a screenshot of a part of the screen. Everything stands still while somebody chooses: a picture of all
 //! screens lies on top of them, darkened, and what is chosen is cut out of it. Drag an area, click a window, or press
-//! Enter for the whole screen. It has a thread and a window of its own, so the bar goes on living beneath it.
+//! Enter for the whole screen. The same goes for an area to film. It has a thread and a window of its own, so the bar goes on living beneath it.
 use smooth_core::color::Color;
 use smooth_core::i18n::tr;
 use smooth_platform::image::Pixels;
@@ -49,6 +49,23 @@ fn cut(p: &Pixels, a: Area) -> Pixels {
     Pixels { w: w as u32, h: h as u32, bgra: (a.1..a.3).flat_map(|y| &p.bgra[row(y)]).copied().collect() }
 }
 
+/// What the area is chosen for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Want {
+    Picture,
+    /// Only the text in it.
+    Text,
+    Video,
+}
+pub struct Chosen {
+    pub picture: Pixels,
+    /// Where it is on the desktop.
+    pub at: Area,
+    pub want: Want,
+    /// A video with sound.
+    pub sound: bool,
+}
+
 /// A click that slips a little is still a click.
 const SLIP: i32 = 4;
 
@@ -63,8 +80,8 @@ struct View {
     /// Front to back.
     windows: Vec<Area>,
     accent: Color,
-    /// Only the text in it is wanted.
-    text: bool,
+    want: Want,
+    sound: bool,
     at: (i32, i32),
     from: Option<(i32, i32)>,
     chosen: Option<Area>,
@@ -169,12 +186,15 @@ impl View {
                 label(&format!("{w} × {h}"), (a.0 + a.2) as f32 / 2.0, y)?;
             }
             if self.from.is_none() {
-                let hint = if self.text {
-                    tr("Drag over the text to copy it · T: picture · Esc: cancel")
-                } else {
-                    tr("Drag an area or click a window · Enter: whole screen · T: copy text · Esc: cancel")
+                let hint = match self.want {
+                    Want::Text => tr("Drag over the text to copy it · T: picture · Esc: cancel").to_string(),
+                    Want::Picture => tr("Drag an area or click a window · Enter: whole screen · T: copy text · V: video · Esc: cancel").to_string(),
+                    Want::Video => {
+                        let sound = if self.sound { tr("Video with sound") } else { tr("Video without sound") };
+                        format!("{sound} · {}", tr("Drag an area or click a window · Enter: whole screen · S: sound · V: picture · Esc: cancel"))
+                    }
                 };
-                label(hint, (s.left + s.right) / 2.0, s.bottom - 90.0 * k)?;
+                label(&hint, (s.left + s.right) / 2.0, s.bottom - 90.0 * k)?;
             }
             t.EndDraw(None, None)
         }
@@ -229,8 +249,18 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             WM_RBUTTONUP | WM_DISPLAYCHANGE => end(None),
             WM_KEYDOWN if w.0 == VK_ESCAPE.0 as usize => end(None),
             WM_KEYDOWN if w.0 == VK_RETURN.0 as usize => end(with(|v| v.screen().0)),
-            WM_KEYDOWN if w.0 == VK_T.0 as usize => {
-                with(|v| v.text ^= true);
+            WM_KEYDOWN if [VK_T, VK_V, VK_S].iter().any(|k| w.0 == k.0 as usize) => {
+                with(|v| {
+                    // The key that chose it takes it back.
+                    let turn = |to| if v.want == to { Want::Picture } else { to };
+                    match VIRTUAL_KEY(w.0 as u16) {
+                        VK_T => v.want = turn(Want::Text),
+                        // One video at a time.
+                        VK_V if !smooth_platform::record::on() => v.want = turn(Want::Video),
+                        VK_S if v.want == Want::Video => v.sound ^= true,
+                        _ => {}
+                    }
+                });
                 let _ = InvalidateRect(Some(h), None, false);
             }
             // Somebody has gone elsewhere.
@@ -281,8 +311,8 @@ pub fn drawing(p: &Pixels, target: impl FnOnce(&ID2D1Factory, &D2D1_RENDER_TARGE
         Ok(Drawing { to, picture, write: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? })
     }
 }
-/// What it looks like over a made-up screen, for `--render snip` and `snip-window`.
-pub fn sample(drag: bool, accent: Color, k: f32) -> Result<Pixels> {
+/// What it looks like over a made-up screen, for `--render snip`, `snip-window` and `snip-video`.
+pub fn sample(drag: bool, want: Want, accent: Color, k: f32) -> Result<Pixels> {
     use windows::Win32::Graphics::Imaging::*;
     use windows::Win32::System::Com::*;
     let (w, h) = ((1280.0 * k) as u32, (720.0 * k) as u32);
@@ -302,7 +332,7 @@ pub fn sample(drag: bool, accent: Color, k: f32) -> Result<Pixels> {
         let draw = drawing(&picture, |f, p, _| f.CreateWicBitmapRenderTarget(&b, p))?;
         let mut out = Pixels { w, h, bgra: vec![0; (w * h * 4) as usize] };
         let screens = vec![(Area(0, 0, w as i32, h as i32), k)];
-        View { picture, screens, windows: vec![window], accent, text: false, at: at(620.0, 400.0), from: drag.then(|| at(300.0, 200.0)), chosen: None, draw: Some(draw) }.paint()?;
+        View { picture, screens, windows: vec![window], accent, want, sound: true, at: at(620.0, 400.0), from: drag.then(|| at(300.0, 200.0)), chosen: None, draw: Some(draw) }.paint()?;
         b.CopyPixels(std::ptr::null(), w * 4, &mut out.bgra)?;
         out.bgra.as_chunks_mut::<4>().0.iter_mut().for_each(|q| q[3] = 255);
         Ok(out)
@@ -318,23 +348,31 @@ pub fn again() -> Option<Pixels> {
     let last = (*LAST.lock().unwrap())?;
     (!OPEN.load(SeqCst) && last.within(desk(&util::monitors())) == Some(last)).then(|| freeze(last)).flatten()
 }
+/// All of one screen.
+pub fn screen(id: isize) -> Option<Area> {
+    util::monitors().iter().find(|m| m.id == id).map(|m| Area(m.x, m.y, m.x + m.w, m.y + m.h))
+}
+/// This part of the desktop, as it looks now.
+pub fn take(a: Area) -> Option<Pixels> {
+    *LAST.lock().unwrap() = Some(a);
+    freeze(a)
+}
 /// All screens together.
 fn desk(all: &[util::Monitor]) -> Area {
     let edge = |f: fn(&util::Monitor) -> i32| all.iter().map(f);
     Area(edge(|m| m.x).min().unwrap_or(0), edge(|m| m.y).min().unwrap_or(0), edge(|m| m.x + m.w).max().unwrap_or(0), edge(|m| m.y + m.h).max().unwrap_or(0))
 }
-/// What was chosen, and whether only its text is wanted; `None` if nothing was. Blocks until then, so call it on a thread
-/// of its own.
-pub fn choose(accent: Color, text: bool) -> Result<Option<(Pixels, bool)>> {
+/// What was chosen; `None` if nothing was. Blocks until then, so call it on a thread of its own.
+pub fn choose(accent: Color, want: Want, sound: bool) -> Result<Option<Chosen>> {
     if OPEN.swap(true, SeqCst) {
         return Ok(None);
     }
-    let r = show(accent, text);
+    let r = show(accent, want, sound);
     VIEW.set(None);
     OPEN.store(false, SeqCst);
     r
 }
-fn show(accent: Color, text: bool) -> Result<Option<(Pixels, bool)>> {
+fn show(accent: Color, want: Want, sound: bool) -> Result<Option<Chosen>> {
     let all = util::monitors();
     let desk = desk(&all);
     let origin = (desk.0, desk.1);
@@ -358,7 +396,7 @@ fn show(accent: Color, text: bool) -> Result<Option<(Pixels, bool)>> {
             drawing(&picture, |f, p, size| f.CreateHwndRenderTarget(p, &D2D1_HWND_RENDER_TARGET_PROPERTIES { hwnd: window, pixelSize: size, presentOptions: D2D1_PRESENT_OPTIONS_NONE })?.cast());
         let ready = draw.and_then(|d| {
             let screens = all.iter().map(|m| (here(m.x, m.y, m.x + m.w, m.y + m.h), m.scale)).collect();
-            VIEW.set(Some(View { picture, screens, windows, accent, text, at: (at.0 - origin.0, at.1 - origin.1), from: None, chosen: None, draw: Some(d) }));
+            VIEW.set(Some(View { picture, screens, windows, accent, want, sound, at: (at.0 - origin.0, at.1 - origin.1), from: None, chosen: None, draw: Some(d) }));
             // Shown only once it has something to show, or it would flash.
             hidden(true);
             let _ = ShowWindow(window, SW_SHOWNA);
@@ -381,8 +419,9 @@ fn show(accent: Color, text: bool) -> Result<Option<(Pixels, bool)>> {
         }
         Ok(v.and_then(|v| {
             let a = v.chosen?;
-            *LAST.lock().unwrap() = Some(Area(a.0 + origin.0, a.1 + origin.1, a.2 + origin.0, a.3 + origin.1));
-            Some((cut(&v.picture, a), v.text))
+            let at = Area(a.0 + origin.0, a.1 + origin.1, a.2 + origin.0, a.3 + origin.1);
+            *LAST.lock().unwrap() = Some(at);
+            Some(Chosen { picture: cut(&v.picture, a), at, want: v.want, sound: v.sound })
         }))
     }
 }
@@ -408,7 +447,8 @@ mod tests {
             screens: vec![],
             windows: vec![Area(10, 10, 50, 50), Area(0, 0, 100, 100)],
             accent: smooth_core::color::rgb(0),
-            text: false,
+            want: Want::Picture,
+            sound: false,
             at: (20, 20),
             from: Some((22, 21)),
             chosen: None,

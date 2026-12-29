@@ -242,6 +242,12 @@ pub fn monitor_at(x: i32, y: i32) -> isize {
     unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST).0 as isize }
 }
 
+pub fn beep(good: bool) {
+    unsafe {
+        let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(if good { MB_ICONASTERISK } else { MB_ICONERROR });
+    }
+}
+
 /// Open anything the shell can open: a path, a link, `ms-settings:` pages.
 pub fn open(target: &str) -> bool {
     run(target, "", false)

@@ -127,6 +127,8 @@ pub struct General {
     pub clips_key: bool,
     /// Print Screen and Win+Shift+S open our own screenshot.
     pub shot_key: bool,
+    /// Videos of the screen have the sound of the computer in them.
+    pub record_sound: bool,
     pub clock: Clock,
     pub week_starts_monday: bool,
     pub welcomed: bool,
@@ -298,6 +300,7 @@ impl Default for General {
             media_keys: true,
             clips_key: true,
             shot_key: true,
+            record_sound: true,
             clock: Clock::Auto,
             week_starts_monday: true,
             welcomed: false,

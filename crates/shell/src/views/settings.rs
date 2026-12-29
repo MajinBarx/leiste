@@ -373,6 +373,7 @@ fn rows(l: &mut List, p: Page) {
                 ("Win + V", tr("What you copied")),
                 ("Win + Shift + S", tr("Screenshot")),
                 (tr("Shift + Print Screen"), tr("The last area again")),
+                ("Win + Shift + R", tr("Screen recording")),
                 ("Win + Ctrl + V", tr("Sound")),
                 ("Alt + Tab", tr("Switch windows")),
                 ("Ctrl + ↵", tr("Open a result as administrator")),

@@ -467,6 +467,10 @@ impl Drop for Source {
 fn known_dir(id: &GUID) -> Option<PathBuf> {
     unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok().map(take).filter(|p| !p.is_empty()).map(PathBuf::from) }
 }
+/// The user's folder for videos.
+pub fn videos() -> Option<PathBuf> {
+    known_dir(&FOLDERID_Videos)
+}
 fn steam_dirs() -> Vec<PathBuf> {
     steam_libs().into_iter().map(|l| l.join("steamapps")).filter(|d| d.is_dir()).take(8).collect()
 }

@@ -235,10 +235,17 @@ comes forward instead. A message never puts a window away, as a click on the ico
 
 `shell/snip.rs` freezes all screens into one picture, shows it darkened in a window of its own, and cuts out what is chosen. It has its own thread,
 so the bar goes on living beneath it. The result is written to the clipboard and kept like any other screenshot. The keys are taken only while
-`shot_key` is on, and never in a game.
+`shot_key` is on, in a game too: otherwise Windows would open its own tool over it. There nothing is asked, since a window would push the game away.
+It takes the whole screen, and a sound tells that it did.
 
 `shell/draw.rs` is the editor, a window and a thread of its own. It never changes the picture it was given: the result is a new one. Pixelating
 replaces the pixels with averages of large squares, beneath everything else. `platform/ocr.rs` reads text with what Windows brings along.
+
+`platform/record.rs` films. The compositor hands over pictures of one screen (`Windows.Graphics.Capture`), the chosen part is copied into a texture,
+and Media Foundation encodes it, all on the graphics card where there is one. A picture is written 30 times a second even if nothing has changed, so
+that every player shows the right time. Sound is what the usual output plays, never the microphone; gaps are filled with silence, by the clock. The
+two libraries of Media Foundation are loaded late, since some editions of Windows lack them. A file is only complete once it has been closed, hence
+`record::finish` wherever the program can end, and no update while a recording runs.
 
 ## Setting up
 

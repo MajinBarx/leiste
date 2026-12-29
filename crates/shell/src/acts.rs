@@ -380,6 +380,7 @@ impl App {
                 self.quit();
             }
             Act::Snip(what) => self.snip(what),
+            Act::Record => self.record(),
             Act::ReadText(p) => self.read_text(p),
             Act::LookForUpdate => self.look_for_update(),
             Act::Update => self.install_update(),

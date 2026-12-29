@@ -59,7 +59,8 @@ pub fn run(args: &[String]) -> Result<()> {
             return layers(&gfx, staged, icons, &dir, &names, scale);
         }
         let picture = match name {
-            "snip" | "snip-window" => Some(crate::snip::sample(name == "snip", st.accent, scale)?),
+            "snip" | "snip-window" => Some(crate::snip::sample(name == "snip", crate::snip::Want::Picture, st.accent, scale)?),
+            "snip-video" => Some(crate::snip::sample(false, crate::snip::Want::Video, st.accent, scale)?),
             "draw" | "draw-result" => Some(crate::draw::sample(name == "draw-result", st.accent, scale)?),
             _ => None,
         };
@@ -237,6 +238,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 match mode {
                     "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender }),
                     "code" => {}
+                    "recording" => st.recording = Some(Instant::now() - Duration::from_secs(83)),
                     "volume" => st.volume_until = Some(soon),
                     "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true }),
                     _ => {}

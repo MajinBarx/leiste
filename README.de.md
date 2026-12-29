@@ -15,6 +15,7 @@ ohne Hintergrunddienst und ohne Konto.
 - **Ordner in der Leiste** für Apps und Dateien, der sich wie das Startmenü öffnet. Einschalten unter *Einstellungen → Leiste*.
 - **Pille in der Mitte** für Musik, Timer, Termine und Benachrichtigungen.
 - **Screenshots ohne Zusatzprogramm:** Druck-Taste oder Win+Shift+S, Bereich ziehen oder Fenster anklicken. Das Bild wartet in der Pille und liegt in der Zwischenablage. Umschalt+Druck nimmt den letzten Bereich noch einmal auf, T kopiert den Text darin. Pfeile, Text und Verpixeln sind eingebaut.
+- **Bildschirmaufnahme:** Win+Umschalt+R, Bereich wählen, in der Pille beenden. Ein MP4 mit dem Ton des PCs landet in deinem Videos-Ordner.
 - **Zwischenablage** mit Vorschau, Suche nach Apps, Dateien und im Web.
 - 16 Sprachen, mehrere Bildschirme.
 

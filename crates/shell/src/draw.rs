@@ -395,7 +395,7 @@ fn on_bitmap(picture: &Pixels, w: u32, h: u32, paint: impl FnOnce(Drawing) -> Re
 }
 /// What it looks like with something in it, for `--render draw`; `draw-result` is what comes out of that.
 pub fn sample(result: bool, accent: Color, k: f32) -> Result<Pixels> {
-    let mut e = Editor::new(crate::snip::sample(false, accent, 1.0)?, accent);
+    let mut e = Editor::new(crate::snip::sample(false, crate::snip::Want::Picture, accent, 1.0)?, accent);
     (e.size, e.k) = (((1360.0 * k) as u32, (840.0 * k) as u32), k);
     e.marks = vec![
         Mark::Blocks(Area(300, 380, 640, 470)),

@@ -26,6 +26,8 @@ pub enum Key {
     Shot,
     /// Shift+Print Screen: the same area once more.
     ShotAgain,
+    /// Win+Shift+R: film the screen, or stop.
+    Record,
     /// Ctrl+Win+V: the volume of each app, and where the sound goes.
     Sound,
     /// Alt+Tab pressed; true goes backwards.
@@ -285,6 +287,7 @@ impl Machine {
                 let k = match vk {
                     0x56 if on.clips && !self.shift => Some(Key::Clips),
                     0x53 if on.shot && self.shift => Some(Key::Shot),
+                    0x52 if on.shot && self.shift => Some(Key::Record),
                     _ if !on.win => None,
                     0x31..=0x39 => Some(Key::App(vk as usize - 0x31, self.shift)),
                     0x41 if !self.shift => Some(Key::Quick),
@@ -481,6 +484,14 @@ mod tests {
                 assert!(run(&mut Machine::default(), &on, &chord).iter().all(|v| *v == Verdict::default()));
             }
         }
+        // Pictures and videos of the screen are ours, or Windows would open its Snipping Tool over the game.
+        for deaf in [false, true] {
+            let on = On { shot: true, deaf, ..on };
+            for (key, does) in [(VK_S.0, Key::Shot), (VK_R.0, Key::Record)] {
+                let v = run(&mut Machine::default(), &on, &[(LWIN, true), (VK_LSHIFT.0, true), (key, true), (key, false), (VK_LSHIFT.0, false), (LWIN, false)]);
+                assert_eq!((v[2].key, v[2].swallow, v[3].swallow, v[5].key), (Some(does), true, true, None));
+            }
+        }
         let keys = [(ALT, true), (TAB, true), (TAB, false), (ALT, false), (VK_VOLUME_UP.0, true), (VK_VOLUME_UP.0, false)];
         assert!(run(&mut Machine::default(), &on, &keys).iter().all(|v| *v == Verdict::default()));
     }
@@ -565,6 +576,8 @@ mod tests {
         assert_eq!((v[0].key, v[1].key, v[2].key), (Some(Key::Shot), None, None));
         assert!(v.iter().all(|v| v.swallow));
         assert_eq!(run(&mut Machine::default(), &ALL, &[(VK_LSHIFT.0, true), (PRINT, true)])[1].key, Some(Key::ShotAgain));
+        assert_eq!(run(&mut Machine::default(), &ALL, &[(LWIN, true), (VK_LSHIFT.0, true), (VK_R.0, true)])[2].key, Some(Key::Record));
+        assert_eq!(run(&mut Machine::default(), &ALL, &[(LWIN, true), (VK_R.0, true)])[1], Verdict::default(), "Run belongs to Windows");
         // One window with Alt, a file with Win: Windows does that. And everything, if somebody wants it so.
         for (on, with) in [(ALL, ALT), (ALL, LWIN), (On { shot: false, ..ALL }, VK_LSHIFT.0)] {
             assert_eq!(run(&mut Machine::default(), &on, &[(with, true), (PRINT, true), (PRINT, false)])[1..], [Verdict::default(), Verdict::default()]);

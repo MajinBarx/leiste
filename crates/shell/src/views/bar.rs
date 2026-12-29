@@ -112,6 +112,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                     match &t.to {
                         To::Sender => Act::NoteOpen(t.note.id),
                         To::Update => Act::Open(What::Update),
+                        To::File(p) => Act::Reveal(p.clone()),
                     },
                 )
             }
@@ -512,6 +513,22 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(14.0);
             f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
             f.gap(16.0);
+        }
+        Pill::Recording => {
+            let Some(since) = st.recording else { return };
+            f.gap(18.0);
+            f.add(10.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 5.0, c.bad));
+            f.gap(10.0);
+            let time = countdown(since.elapsed().as_secs() as i64);
+            // Room for wider digits, so that the pill does not tremble.
+            f.sized(&time, &time.replace(|d: char| d.is_ascii_digit(), "0"), 15.0, 600, c.text);
+            f.gap(8.0);
+            f.text(tr("Recording"), 12.5, 400, c.dim);
+            f.gap(10.0);
+            f.add(30.0, |ui, r| {
+                ui.icon_button(r.center(30.0, 30.0), g::STOP, tr("Stop recording"), Act::Record);
+            });
+            f.gap(8.0);
         }
         Pill::Timer => {
             let Some(t) = &st.timer else { return };
