@@ -531,3 +531,5 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Without Explorer = 탐색기 없이 실행 중
+Ctrl+Alt+Shift+E brings it back = Ctrl+Alt+Shift+E를 누르면 돌아옵니다

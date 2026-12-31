@@ -1,6 +1,7 @@
 //! The desktop picture: which it is, what it looks like, and changing it.
 use crate::image::{self, Pixels};
 use crate::util::take;
+use std::sync::Mutex;
 use windows::core::*;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::System::Com::*;
@@ -11,11 +12,24 @@ fn desktop() -> Result<IDesktopWallpaper> {
 }
 
 /// The picture shown at a point of the desktop, or a plain colour if there is none.
+#[derive(Clone)]
 pub enum Picture {
     File(String),
     Colour(u8, u8, u8),
 }
+/// What each screen shows, for the time Explorer cannot be asked.
+static KEPT: Mutex<Vec<(isize, Picture)>> = Mutex::new(vec![]);
+pub fn keep() {
+    let all = crate::util::monitors().iter().map(|m| (m.id, current(m.x + m.w / 2, m.y + m.h / 2))).collect();
+    *KEPT.lock().unwrap() = all;
+}
 pub fn current(x: i32, y: i32) -> Picture {
+    let kept = KEPT.lock().unwrap().clone();
+    if let Some(first) = kept.first() {
+        // A screen that was not there before gets the picture of the first.
+        let here = crate::util::monitor_at(x, y);
+        return kept.iter().find(|k| k.0 == here).unwrap_or(first).1.clone();
+    }
     let read = || -> Result<Picture> {
         unsafe {
             let d = desktop()?;

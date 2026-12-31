@@ -25,7 +25,7 @@ mod views;
 mod win;
 
 use smooth_core::config::{Config, Hide};
-use smooth_platform::{taskbar, util};
+use smooth_platform::{alone, taskbar, util};
 use std::time::{Duration, Instant};
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::UI::HiDpi::*;
@@ -33,6 +33,7 @@ use windows::Win32::UI::HiDpi::*;
 const HELP: &str = "smooth [option]
   (nothing)     start, or open the settings of the running copy
   --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
+  --alone [15]  start without Explorer, for so many minutes; Ctrl+Alt+Shift+E ends it
   --quit        end the running copy
   --restore     bring the Windows taskbar back
   --portable    start without asking whether to install
@@ -61,18 +62,29 @@ fn main() {
     smooth_core::i18n::set_language(util::system_look().language);
     match first {
         "" if install::wanted(Config::load(&app::file("config.toml")).general.welcomed) => end(setup()),
-        "" | "--portable" => run(false),
-        "--try" => run(true),
+        "" | "--portable" => run(false, None),
+        "--try" => run(true, None),
+        "--alone" => {
+            // It takes the place of the copy that is running.
+            if let Some(pid) = win::call(win::Call::Quit) {
+                guard::ended(pid, Duration::from_secs(10));
+            }
+            run(false, Some(guard::minutes(arg(1))));
+        }
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {
                 eprintln!("{e}");
                 std::process::exit(1);
             }
         }
-        "--guard" => guard::detach(arg(1).parse().unwrap_or(0)),
+        "--guard" => guard::detach(arg(1).parse().unwrap_or(0), arg(2)),
+        "--watch" if !arg(2).is_empty() => guard::watch_alone(arg(1).parse().unwrap_or(0), guard::minutes(arg(2))),
         "--watch" => guard::watch(arg(1).parse().unwrap_or(0)),
         "--handover" => update::hand_over(arg(1).parse().unwrap_or(0), arg(2), &args[3.min(args.len())..]),
-        "--restore" => taskbar::restore(),
+        "--restore" => {
+            alone::bring_back();
+            taskbar::restore()
+        }
         "--quit" => {
             // Come back only when it is gone, so that whatever follows can start a new one.
             if let Some(pid) = win::call(win::Call::Quit) {
@@ -119,7 +131,8 @@ fn setup() -> windows::core::Result<()> {
     Ok(())
 }
 
-fn run(trial: bool) {
+/// `without`: be the shell instead of Explorer, for so many minutes.
+fn run(trial: bool, without: Option<u32>) {
     let since = Instant::now();
     while !guard::alone() {
         // The other copy may be about to end. Then this one takes its place.
@@ -134,8 +147,19 @@ fn run(trial: bool) {
     let how = app::Run { trial, hands_off: var("SMOOTH_TEST").is_some(), screens, setup: false };
     if !trial {
         // A copy that did not end properly may have left the taskbar hidden.
+        alone::bring_back();
         taskbar::give_back(PATIENCE);
-        guard::start();
+        match without {
+            None => guard::start(),
+            Some(minutes) => {
+                let done = if guard::start_alone(minutes) { alone::begin() } else { Err("The guard did not start, or Ctrl+Alt+Shift+E is taken") };
+                if let Err(e) = done {
+                    // The guard notices that we are gone, and starts the usual copy.
+                    alone::bring_back();
+                    return install::failed(&windows::core::Error::new(windows::Win32::Foundation::E_FAIL, e));
+                }
+            }
+        }
     }
     let before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |p| {

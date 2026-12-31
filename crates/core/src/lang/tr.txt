@@ -532,3 +532,5 @@ km/h = km/h
 10 s = 10 sn
 20 s = 20 sn
 Auto = Otomatik
+Without Explorer = Explorer olmadan
+Ctrl+Alt+Shift+E brings it back = Ctrl+Alt+Shift+E onu geri getirir

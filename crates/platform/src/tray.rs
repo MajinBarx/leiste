@@ -392,7 +392,8 @@ unsafe fn lend_tasks(h: HWND) -> isize {
     const NAME: PCWSTR = w!("TaskbandHWND");
     unsafe {
         let bar = explorer();
-        let real = bar.map(|e| GetPropW(e, NAME)).unwrap_or_default();
+        // Without Explorer nobody keeps a list. This window ignores what it is told, which is enough for them to go on.
+        let real = if crate::alone::on() { HANDLE(h.0) } else { bar.map(|e| GetPropW(e, NAME)).unwrap_or_default() };
         if real != GetPropW(h, NAME) {
             let _ = if real.is_invalid() { RemovePropW(h, NAME).map(|_| ()) } else { SetPropW(h, NAME, Some(real)) };
         }

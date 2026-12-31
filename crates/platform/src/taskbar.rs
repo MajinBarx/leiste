@@ -2,6 +2,7 @@
 //!
 //! Before anything is hidden the original state is written to a file. As long as that file
 //! exists the taskbar is ours to restore: on exit, by the guard process, or on the next start.
+use crate::alone;
 use crate::util::data_dir;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -11,6 +12,8 @@ use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -48,19 +51,29 @@ fn command(bar: HWND, id: usize) -> bool {
 }
 /// Hide all windows, or bring back those that were hidden. Explorer keeps track of them.
 pub fn toggle_desktop() -> bool {
+    if alone::on() {
+        alone::toggle_desktop();
+        return true;
+    }
     explorer_bars().first().is_some_and(|b| command(*b, SHOW_DESKTOP))
 }
 /// Open the window that runs a command, and bring it to the front. Waits for it, so not for the interface.
 pub fn run_dialog() -> bool {
-    let Some(bar) = explorer_bars().first().copied() else { return false };
-    let mut explorer = 0;
-    unsafe { GetWindowThreadProcessId(bar, Some(&mut explorer)) };
+    let bar = explorer_bars().first().copied();
+    let mut owner = 0;
+    match bar {
+        Some(bar) => unsafe {
+            GetWindowThreadProcessId(bar, Some(&mut owner));
+        },
+        None if alone::on() => owner = std::process::id(),
+        None => return false,
+    }
     let dialogs = || {
         let (mut out, mut after) = (vec![], None);
         while let Ok(h) = unsafe { FindWindowExW(None, after, w!("#32770"), None) } {
             let mut pid = 0;
             unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
-            if pid == explorer && unsafe { IsWindowVisible(h) }.as_bool() {
+            if pid == owner && unsafe { IsWindowVisible(h) }.as_bool() {
                 out.push(h);
             }
             after = Some(h);
@@ -68,8 +81,12 @@ pub fn run_dialog() -> bool {
         out
     };
     let before = dialogs();
-    if !command(bar, RUN) {
-        return false;
+    match bar {
+        Some(bar) if !command(bar, RUN) => return false,
+        Some(_) => {}
+        None => {
+            std::thread::spawn(own_run_dialog);
+        }
     }
     for _ in 0..50 {
         std::thread::sleep(Duration::from_millis(20));
@@ -79,6 +96,17 @@ pub fn run_dialog() -> bool {
         }
     }
     false
+}
+
+/// The same window, without Explorer. Returns when it is closed.
+fn own_run_dialog() {
+    type Run = unsafe extern "system" fn(HWND, HICON, PCWSTR, PCWSTR, PCWSTR, u32);
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        // `RunFileDlg` only has a number.
+        let Some(f) = LoadLibraryExW(w!("shell32.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok().and_then(|m| GetProcAddress(m, PCSTR(61 as _))) else { return };
+        std::mem::transmute::<unsafe extern "system" fn() -> isize, Run>(f)(HWND::default(), HICON::default(), PCWSTR::null(), PCWSTR::null(), PCWSTR::null(), 0);
+    }
 }
 
 fn data(h: HWND) -> APPBARDATA {

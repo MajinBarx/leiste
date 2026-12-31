@@ -20,7 +20,7 @@ use smooth_core::tray_menu::{self, Foreground, MenuFocus};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
+use smooth_platform::{alone, audio, keys, media, net, notify, power, taskbar, tray, util, wins};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -1334,9 +1334,11 @@ impl App {
     fn take_keys(&self) {
         let g = &self.st.cfg.general;
         let on = !self.run.trial && !self.game;
-        let win_only = !self.run.trial && self.game && g.win_key;
+        // Without Explorer nobody else answers it.
+        let win = g.win_key || alone::on();
+        let win_only = !self.run.trial && self.game && win;
         keys::WIN_ONLY.store(win_only, Relaxed);
-        keys::WIN.store(on && g.win_key, Relaxed);
+        keys::WIN.store(on && win, Relaxed);
         let alt_tab = !self.run.trial && g.alt_tab;
         keys::ALT_TAB.store(alt_tab, Relaxed);
         keys::VOLUME.store(on && g.media_keys, Relaxed);
@@ -1347,7 +1349,7 @@ impl App {
         let shot = !self.run.trial && g.shot_key;
         keys::SHOT.store(shot, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
-        if win_only || alt_tab || shot || on && (g.win_key || g.media_keys || clips) {
+        if win_only || alt_tab || shot || on && (win || g.media_keys || clips) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -1358,7 +1360,9 @@ impl App {
         self.take_keys();
         let g = &self.st.cfg.general;
         let on = !self.run.trial;
-        if on && g.replace_taskbar {
+        if alone::on() {
+            tray::start(self.link.post(Msg::Tray));
+        } else if on && g.replace_taskbar {
             taskbar::hide();
             self.after(Tick::Cover, 500);
             // Better before there is a tray host of ours in between, but not at any price.
@@ -1376,6 +1380,14 @@ impl App {
         let c = &self.st.cfg;
         wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
         let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
+        if alone::on() {
+            for m in util::monitors() {
+                let bar = on && self.screens.iter().any(|s| s.m.id == m.id);
+                let height = if bar { (crate::layout::STRIP * m.scale).round() as i32 } else { 0 };
+                alone::set_work_area(&m, c.bar.edge == Edge::Top, height);
+            }
+            return;
+        }
         for s in &mut self.screens {
             s.reserve(&self.st, on);
         }
@@ -2247,6 +2259,9 @@ pub fn start(run: Run) -> Result<Option<&'static str>> {
     // For dragging things onto the bar.
     unsafe { windows::Win32::System::Ole::OleInitialize(None)? };
     let mut app = App::new(run)?;
+    if alone::on() {
+        app.say(tr("Without Explorer"), tr("Ctrl+Alt+Shift+E brings it back"));
+    }
     app.main_loop();
     Ok(app.next)
 }

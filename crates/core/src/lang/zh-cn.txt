@@ -532,3 +532,5 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自动
+Without Explorer = 未运行资源管理器
+Ctrl+Alt+Shift+E brings it back = 按 Ctrl+Alt+Shift+E 恢复

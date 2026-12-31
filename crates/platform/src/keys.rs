@@ -127,6 +127,8 @@ struct On {
     /// Windows refuses the keys we would slip in. Some games see to that, even while they are minimised. Then the only
     /// way to keep its Start menu closed is not to tell it about Win at all.
     deaf: bool,
+    /// There is no Explorer that would do anything with Win, so nothing pressed with it may reach a program as a letter.
+    alone: bool,
 }
 
 /// The modifiers as Windows sees them.
@@ -311,6 +313,9 @@ impl Machine {
                 if alone && native(v, self.shift) {
                     return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Native(vk, self.shift)) };
                 }
+                if on.alone {
+                    return Verdict { swallow: true, ..Default::default() };
+                }
             }
         }
         out
@@ -369,7 +374,8 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     shot: SHOT.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
                     // Tried out before it matters: once Windows has seen Win it is too late.
-                    deaf: down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN) && !mask_key(),
+                    deaf: down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN) && (crate::alone::on() || !mask_key()),
+                    alone: crate::alone::on(),
                 };
                 let v = STATE.with_borrow_mut(|(m, post)| {
                     let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
@@ -451,7 +457,7 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, shot: true, switching: false, deaf: false };
+    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, shot: true, switching: false, deaf: false, alone: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -475,7 +481,7 @@ mod tests {
     }
     #[test]
     fn game_mode_keeps_win_combinations_native() {
-        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, shot: false, switching: false, deaf: false };
+        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, shot: false, switching: false, deaf: false, alone: false };
         for win in [LWIN, VK_RWIN.0] {
             let press = [(win, true), (win, false)];
             assert_eq!(run(&mut Machine::default(), &on, &press)[1], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
@@ -494,6 +500,16 @@ mod tests {
         }
         let keys = [(ALT, true), (TAB, true), (TAB, false), (ALT, false), (VK_VOLUME_UP.0, true), (VK_VOLUME_UP.0, false)];
         assert!(run(&mut Machine::default(), &on, &keys).iter().all(|v| *v == Verdict::default()));
+    }
+    #[test]
+    fn without_explorer_nothing_pressed_with_win_becomes_a_letter() {
+        const X: u16 = 0x58;
+        let keys = [(LWIN, true), (X, true), (X, false), (0x45, true), (0x45, false), (LWIN, false), (X, true)];
+        let mut m = Machine::default();
+        let v: Vec<Verdict> = keys.iter().map(|(k, down)| m.step(*k, *down, &On { deaf: true, alone: true, ..ALL }, 100, false)).collect();
+        assert!(v[1].swallow && v[2].swallow && v[1].key.is_none());
+        assert_eq!(v[3].key, Some(Key::Native(0x45, false)));
+        assert!(!v[6].swallow, "Win is up again");
     }
     #[test]
     fn when_windows_takes_no_keys_from_us() {
@@ -532,7 +548,7 @@ mod tests {
     #[test]
     fn game_switcher_works_with_or_without_start() {
         for win_only in [false, true] {
-            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, shot: false, switching: false, deaf: false };
+            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, shot: false, switching: false, deaf: false, alone: false };
             let mut m = Machine::default();
             let start = run(&mut m, &on, &[(ALT, true), (TAB, true)]);
             assert_eq!(start[1], Verdict { swallow: true, mask: false, key: Some(Key::Switch(false)) });

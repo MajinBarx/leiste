@@ -177,6 +177,20 @@ The bar reserves its strip as an ordinary app bar, so maximised windows end abov
 When our tray host forwards an app bar message to Explorer, it re-allocates the shared `APPBARDATA` block for Explorer's process and
 copies Explorer's updated rectangle back, so in-process, elevated, and third-party app bars work without spawning helper processes.
 
+## Without Explorer
+
+`leiste --alone 15` is a trial of being the whole shell (`platform/alone.rs`). Nothing is registered: signing in always starts Explorer.
+
+1. A guard of its own kind starts first (`guard::watch_alone`). It holds Ctrl+Alt+Shift+E and the clock, so both work even if the main process hangs.
+   Without its answer nothing else happens.
+2. `explorer.txt` is written, and Explorer gets the message that "Exit Explorer" sends. It is never killed: Windows would start it again.
+3. A window called `Progman` with the wallpaper becomes the shell window. While there is one, opening a folder does not start all of Explorer.
+4. The tray host has nobody to pass things on to. The work area is set directly, and Windows is not told about Win, as nobody would answer.
+5. At the end the main process just ends. Windows notices that the owner of the shell window is gone and starts Explorer; the guard waits for that,
+   and does it if nothing happens. If both die, the next start or `--restore` finds the file.
+
+Not there yet: app bars of other programs, Win+Left and Win+Right, icons on the desktop, starting programs at sign-in.
+
 ## Hiding
 
 What a screen shows of the bar is one of four things (`Side` in `shell/overlay.rs`): all of it, only the pill, only a panel in the middle

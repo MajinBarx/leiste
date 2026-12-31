@@ -530,3 +530,5 @@ km/h = km/h
 10 s = 10 mp
 20 s = 20 mp
 Auto = Auto
+Without Explorer = Az Explorer nélkül
+Ctrl+Alt+Shift+E brings it back = A Ctrl+Alt+Shift+E visszahozza

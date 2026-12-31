@@ -53,7 +53,7 @@ fn shortcut() -> PathBuf {
     folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Leiste.lnk")
 }
 
-fn installed() -> PathBuf {
+pub fn installed() -> PathBuf {
     home().join("leiste.exe")
 }
 /// The same file, however its path is written.

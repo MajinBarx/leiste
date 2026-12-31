@@ -1,29 +1,93 @@
 //! A second, tiny process that waits for the first one to end. However that happens, the
 //! Windows taskbar comes back.
-use smooth_platform::{taskbar, util};
+use smooth_platform::{alone, taskbar, util};
 use std::os::windows::process::CommandExt;
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::core::HSTRING;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// What a program that has panicked ends with.
 pub const PANIC: u32 = 101;
 
-fn spawn(how: &str, pid: u32) {
+fn spawn(how: &str, pid: u32, more: &str) {
     if let Ok(exe) = std::env::current_exe() {
         // Its own process group, so closing a console does not take it along.
-        let _ = Command::new(exe).args([how, &pid.to_string()]).creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn();
+        let _ = Command::new(exe).args([how, &pid.to_string(), more]).creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn();
     }
 }
 pub fn start() {
-    spawn("--guard", std::process::id());
+    spawn("--guard", std::process::id(), "");
 }
 /// The guard is started by a process that ends at once. That way it belongs to nobody, and
 /// "End process tree" in Task Manager does not reach it.
-pub fn detach(pid: u32) {
-    spawn("--watch", pid);
+pub fn detach(pid: u32, more: &str) {
+    spawn("--watch", pid, more);
+}
+
+/// How long a trial without Explorer lasts.
+pub fn minutes(arg: &str) -> u32 {
+    arg.parse().unwrap_or(15).clamp(1, 60)
+}
+fn ready(pid: u32) -> HSTRING {
+    HSTRING::from(format!("Local\\LeisteAlone-{pid}"))
+}
+/// Start the guard for a time without Explorer, and wait until it is on duty. `false` if it is not.
+pub fn start_alone(minutes: u32) -> bool {
+    unsafe {
+        let Ok(e) = CreateEventW(None, true, false, &ready(std::process::id())) else { return false };
+        spawn("--guard", std::process::id(), &minutes.to_string());
+        let there = WaitForSingleObject(e, 10_000) == WAIT_OBJECT_0;
+        let _ = CloseHandle(e);
+        there
+    }
+}
+/// The guard while there is no Explorer. It has the keys that bring it back and the clock, so both work even if the
+/// other process hangs.
+pub fn watch_alone(pid: u32, minutes: u32) {
+    unsafe {
+        let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, pid) else { return };
+        if RegisterHotKey(None, 1, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, VK_E.0 as u32).is_err() {
+            return;
+        }
+        let Ok(e) = OpenEventW(EVENT_MODIFY_STATE, false, &ready(pid)) else { return };
+        let _ = SetEvent(e);
+        let _ = CloseHandle(e);
+        let end = Instant::now() + Duration::from_secs(minutes as u64 * 60);
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            // The process has ended, or its time is up.
+            if left.is_zero() || MsgWaitForMultipleObjects(Some(&[p]), false, left.as_millis() as u32, QS_ALLINPUT) == WAIT_OBJECT_0 {
+                break;
+            }
+            let (mut m, mut pressed) = (MSG::default(), false);
+            while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                pressed |= m.message == WM_HOTKEY;
+            }
+            if pressed {
+                break;
+            }
+        }
+        if WaitForSingleObject(p, 0) != WAIT_OBJECT_0 {
+            // If it hangs, it is not asked twice.
+            crate::win::call(crate::win::Call::Quit);
+            if WaitForSingleObject(p, 8000) != WAIT_OBJECT_0 {
+                let _ = TerminateProcess(p, 1);
+                WaitForSingleObject(p, 5000);
+            }
+        }
+        let _ = CloseHandle(p);
+    }
+    alone::bring_back();
+    if !running() {
+        let usual = Some(crate::install::installed()).filter(|p| p.is_file()).or_else(|| std::env::current_exe().ok());
+        if let Some(exe) = usual {
+            let _ = Command::new(exe).arg("--portable").spawn();
+        }
+    }
 }
 
 /// The guard itself.

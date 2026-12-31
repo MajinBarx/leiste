@@ -529,3 +529,5 @@ km/h = км/ч
 10 s = 10 с
 20 s = 20 с
 Auto = Авто
+Without Explorer = Без Проводника
+Ctrl+Alt+Shift+E brings it back = Ctrl+Alt+Shift+E вернёт его
