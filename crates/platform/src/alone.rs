@@ -6,8 +6,10 @@ use crate::desk::{self, Look};
 use crate::image::Pixels;
 use crate::taskbar::explorer_bars;
 use crate::util::{data_dir, hwnd, monitors, Monitor};
-use crate::{wallpaper, wins};
+use crate::{rename, wallpaper, wins};
+use smooth_core::store;
 use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Sender};
@@ -190,64 +192,173 @@ struct Scene {
     size: (i32, i32),
     parts: Vec<(i32, i32, Pixels)>,
     icons: Vec<desk::Item>,
-    places: Vec<(i32, i32)>,
-    /// How many lie below each other, on the main screen with this scale.
-    rows: usize,
+    places: Vec<desk::Place>,
+    grid: desk::Grid,
+    /// Where each was, once somebody has moved one.
+    saved: HashMap<String, desk::Place>,
     scale: f32,
     hover: Option<usize>,
-    chosen: Option<usize>,
+    chosen: BTreeSet<usize>,
+    /// Where the keys go on from.
+    last: Option<usize>,
+    press: Option<Press>,
     sheet: Option<Sheet>,
 }
+/// The left button is held down.
+#[derive(Clone)]
+struct Press {
+    from: (i32, i32),
+    to: (i32, i32),
+    on: Option<usize>,
+    /// What was chosen, and stays that way while a frame is drawn around more.
+    before: BTreeSet<usize>,
+    /// Without Ctrl and Shift.
+    plain: bool,
+    moving: bool,
+}
 impl Scene {
-    /// Put the icons where there is room, as far as the bar.
+    /// Put the icons where they belong, as far as the bar.
     fn place(&mut self) {
         if let Some(m) = monitors().iter().find(|m| m.primary) {
-            let area = desk::area(m, self.at);
-            (self.places, self.rows) = (desk::places(self.icons.len(), &area, m.scale), desk::rows(&area, m.scale));
+            self.grid = desk::Grid::new(&desk::area(m, self.at), m.scale);
         }
+        self.places = self.grid.fill(&self.icons.iter().map(|i| self.saved.get(&i.path).copied()).collect::<Vec<_>>());
+    }
+    /// From now on all of them stay where they are.
+    fn keep(&mut self) {
+        self.saved = self.icons.iter().map(|i| i.path.clone()).zip(self.places.iter().copied()).collect();
     }
     fn rect(&self, i: usize) -> RECT {
-        let ((x, y), (w, h)) = (self.places[i], desk::cell(self.scale));
-        RECT { left: x, top: y, right: x + w, bottom: y + h }
+        let mut r = self.grid.rect(self.places[i]);
+        if let Some(p) = self.press.as_ref().filter(|p| p.moving && p.on.is_some() && self.chosen.contains(&i)) {
+            let _ = unsafe { OffsetRect(&mut r, p.to.0 - p.from.0, p.to.1 - p.from.1) };
+        }
+        r
     }
-    fn hit(&self, x: i32, y: i32) -> Option<usize> {
-        (0..self.places.len()).find(|i| unsafe { PtInRect(&self.rect(*i), POINT { x, y }) }.as_bool())
+    fn hit(&self, at: (i32, i32)) -> Option<usize> {
+        (0..self.places.len()).find(|i| unsafe { PtInRect(&self.rect(*i), POINT { x: at.0, y: at.1 }) }.as_bool())
     }
-    /// Draw all icons, or only this one, and hand them to Windows.
-    fn show(&mut self, h: HWND, only: Option<usize>) {
+    /// The frame drawn around icons.
+    fn frame(&self) -> Option<RECT> {
+        let p = self.press.as_ref().filter(|p| p.moving && p.on.is_none())?;
+        Some(RECT { left: p.from.0.min(p.to.0), top: p.from.1.min(p.to.1), right: p.from.0.max(p.to.0) + 1, bottom: p.from.1.max(p.to.1) + 1 })
+    }
+    fn only(&mut self, i: Option<usize>) {
+        (self.chosen, self.last) = (i.into_iter().collect(), i);
+    }
+    fn down(&mut self, at: (i32, i32), left: bool, ctrl: bool, shift: bool) {
+        let (on, before) = (self.hit(at), self.chosen.clone());
+        match (on, self.last) {
+            (Some(i), Some(last)) if left && shift => {
+                let ((a, b), (c, d)) = (self.places[last], self.places[i]);
+                self.chosen = (0..self.places.len()).filter(|n| (a.min(c)..=a.max(c)).contains(&self.places[*n].0) && (b.min(d)..=b.max(d)).contains(&self.places[*n].1)).collect();
+            }
+            (Some(i), _) if left && ctrl => {
+                if !self.chosen.remove(&i) {
+                    self.chosen.insert(i);
+                }
+                self.last = on;
+            }
+            // Several can be dragged by any of them.
+            (Some(i), _) if self.chosen.contains(&i) => self.last = on,
+            (None, _) if left && ctrl => {}
+            _ => self.only(on),
+        }
+        if left {
+            self.press = Some(Press { from: at, to: at, on, before: if ctrl { before } else { BTreeSet::new() }, plain: !ctrl && !shift, moving: false });
+        }
+    }
+    fn moved(&mut self, at: (i32, i32)) {
+        const FAR: i32 = 5;
+        let Some(p) = &mut self.press else {
+            self.hover = self.hit(at);
+            return;
+        };
+        p.to = at;
+        p.moving |= (at.0 - p.from.0).abs().max((at.1 - p.from.1).abs()) >= FAR;
+        if p.moving {
+            self.hover = None;
+        }
+        if let Some(f) = self.frame() {
+            let inside = |i: &usize| unsafe { IntersectRect(&mut RECT::default(), &self.rect(*i), &f) }.as_bool();
+            let before = self.press.iter().flat_map(|p| p.before.iter().copied());
+            self.chosen = (0..self.places.len()).filter(inside).chain(before).collect();
+        }
+    }
+    /// `true` if icons lie somewhere else now.
+    fn up(&mut self) -> bool {
+        let Some(p) = self.press.take() else { return false };
+        match p.on {
+            Some(_) if p.moving => {
+                let places = self.grid.dragged(&self.places, &self.chosen, (p.to.0 - p.from.0, p.to.1 - p.from.1));
+                let other = places != self.places;
+                self.places = places;
+                if other {
+                    self.keep();
+                }
+                return other;
+            }
+            Some(i) if p.plain => self.only(Some(i)),
+            _ => {}
+        }
+        false
+    }
+    /// What can be seen, and where.
+    fn seen(&self) -> Vec<(RECT, Look)> {
+        let look = |i: usize| match i {
+            _ if self.chosen.contains(&i) => Look::Chosen,
+            _ if self.hover == Some(i) => Look::Hover,
+            _ => Look::Rest,
+        };
+        (0..self.places.len()).map(|i| (self.rect(i), look(i))).collect()
+    }
+    /// Draw everything, or only what lies in here, and hand it to Windows.
+    fn show(&mut self, h: HWND, only: Option<RECT>) {
         if self.sheet.as_ref().is_none_or(|s| s.size != self.size) {
             self.sheet = Sheet::new(self.size);
         }
+        let (seen, frame) = (self.seen(), self.frame());
         let Some(sheet) = &mut self.sheet else { return };
+        let mut part = RECT { left: 0, top: 0, right: self.size.0, bottom: self.size.1 };
+        if only.is_some_and(|r| !unsafe { IntersectRect(&mut part, &RECT { ..part }, &r) }.as_bool()) {
+            return;
+        }
         // Not quite see-through: clicks would fall through what is.
         const EMPTY: [u8; 4] = [0, 0, 0, 1];
         let (width, points) = (self.size.0 as usize, sheet.points());
-        if only.is_none() {
-            points.fill(EMPTY);
+        for row in points.chunks_mut(width).take(part.bottom as usize).skip(part.top as usize) {
+            row[part.left as usize..part.right as usize].fill(EMPTY);
         }
-        for i in only.map_or(0..self.places.len(), |i| i..i + 1) {
-            let look = match i {
-                _ if self.chosen == Some(i) => Look::Chosen,
-                _ if self.hover == Some(i) => Look::Hover,
-                _ => Look::Rest,
-            };
-            let (p, (x, y)) = (desk::draw(&self.icons[i], look, self.scale), self.places[i]);
-            for (n, row) in p.bgra.as_chunks::<4>().0.chunks(p.w as usize).enumerate() {
-                let to = &mut points[(y as usize + n) * width + x as usize..][..row.len()];
-                to.iter_mut().zip(row).for_each(|(to, p)| *to = if p[3] == 0 { EMPTY } else { *p });
+        let mut put = |r: &RECT, colour: &dyn Fn(i32, i32) -> [u8; 4]| {
+            for y in r.top.max(part.top)..r.bottom.min(part.bottom) {
+                for x in r.left.max(part.left)..r.right.min(part.right) {
+                    let (p, to) = (colour(x - r.left, y - r.top), &mut points[y as usize * width + x as usize]);
+                    (0..4).for_each(|c| to[c] = p[c] + (to[c] as u32 * (255 - p[3] as u32)).div_ceil(255) as u8);
+                }
             }
+        };
+        // What is chosen may be dragged over the others.
+        for (i, (r, look)) in seen.iter().enumerate().filter(|s| s.1 .1 != Look::Chosen).chain(seen.iter().enumerate().filter(|s| s.1 .1 == Look::Chosen)) {
+            if unsafe { IntersectRect(&mut RECT::default(), r, &part) }.as_bool() {
+                let p = desk::draw(&self.icons[i], *look, self.scale);
+                let (points, w) = (p.bgra.as_chunks::<4>().0, p.w as usize);
+                put(r, &|x, y| points[y as usize * w + x as usize]);
+            }
+        }
+        if let Some(r) = frame {
+            let (w, h) = (r.right - r.left - 1, r.bottom - r.top - 1);
+            put(&r, &|x, y| [if x == 0 || y == 0 || x == w || y == h { 130 } else { 34 }; 4]);
         }
         let size = SIZE { cx: self.size.0, cy: self.size.1 };
         let how = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
-        let dirty = only.map(|i| self.rect(i));
         let info = UPDATELAYEREDWINDOWINFO {
             cbSize: size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
             psize: &size,
-            hdcSrc: self.sheet.as_ref().map_or(HDC::default(), |s| s.dc),
+            hdcSrc: sheet.dc,
             pptSrc: &POINT::default(),
             pblend: &how,
             dwFlags: ULW_ALPHA,
-            prcDirty: dirty.as_ref().map_or(std::ptr::null(), |r| r),
+            prcDirty: &part,
             ..Default::default()
         };
         let _ = unsafe { UpdateLayeredWindowIndirect(h, &info) };
@@ -288,15 +399,34 @@ impl Drop for Sheet {
 }
 /// Something was put on the desktop or taken away.
 const CHANGED: u32 = WM_APP + 1;
+/// Somebody has typed a new name.
+const RENAME: u32 = WM_APP + 2;
 thread_local!(static SCENE: RefCell<Option<Scene>> = const { RefCell::new(None) });
 
+fn places_file() -> PathBuf {
+    data_dir().join("desk.json")
+}
 fn scene() -> Scene {
     let all = monitors();
     let (x, y) = (all.iter().map(|m| m.x).min().unwrap_or(0), all.iter().map(|m| m.y).min().unwrap_or(0));
     let (r, b) = (all.iter().map(|m| m.x + m.w).max().unwrap_or(1), all.iter().map(|m| m.y + m.h).max().unwrap_or(1));
     let part = |m: &Monitor| (m.x - x, m.y - y, wallpaper::pixels(&wallpaper::current(m.x + m.w / 2, m.y + m.h / 2), m.w as u32, m.h as u32));
     let scale = all.iter().find(|m| m.primary).map_or(1.0, |m| m.scale);
-    let mut s = Scene { at: (x, y), size: (r - x, b - y), parts: all.iter().map(part).collect(), icons: desk::items(scale), places: vec![], rows: 1, scale, hover: None, chosen: None, sheet: None };
+    let mut s = Scene {
+        at: (x, y),
+        size: (r - x, b - y),
+        parts: all.iter().map(part).collect(),
+        icons: desk::items(scale),
+        places: vec![],
+        grid: Default::default(),
+        saved: store::load(&places_file()),
+        scale,
+        hover: None,
+        chosen: BTreeSet::new(),
+        last: None,
+        press: None,
+        sheet: None,
+    };
     s.place();
     s
 }
@@ -308,25 +438,45 @@ fn paint(dc: HDC, s: &Scene) {
     }
 }
 
-/// Another icon is pointed at or chosen: draw only what looks different now.
-fn change(h: HWND, f: impl FnOnce(&mut Scene)) {
+/// Something looks different after this: draw only that.
+fn change<T: Default>(h: HWND, f: impl FnOnce(&mut Scene) -> T) -> T {
     SCENE.with_borrow_mut(|s| {
-        let Some(s) = s else { return };
-        let was = (s.hover, s.chosen);
-        f(s);
-        let n = s.places.len();
-        for (a, b) in [(was.0, s.hover), (was.1, s.chosen)] {
-            for i in [a, b].into_iter().flatten().filter(|i| a != b && *i < n) {
-                s.show(h, Some(i));
-            }
+        let Some(s) = s else { return T::default() };
+        let was = (s.seen(), s.frame());
+        let out = f(s);
+        let now = (s.seen(), s.frame());
+        let mut all = RECT::default();
+        let icons = was.0.iter().zip(&now.0).filter(|(a, b)| a != b).flat_map(|(a, b)| [a.0, b.0]);
+        for r in icons.chain([was.1, now.1].into_iter().flatten().filter(|_| was.1 != now.1)) {
+            let _ = unsafe { UnionRect(&mut all, &RECT { ..all }, &r) };
         }
-    });
+        if all != RECT::default() {
+            s.show(h, Some(all));
+        }
+        out
+    })
 }
 fn show(h: HWND) {
     SCENE.with_borrow_mut(|s| s.iter_mut().for_each(|s| s.show(h, None)));
 }
-fn chosen() -> Option<desk::Item> {
-    SCENE.with_borrow(|s| s.as_ref().and_then(|s| s.icons.get(s.chosen?).cloned()))
+fn chosen() -> Vec<desk::Item> {
+    SCENE.with_borrow(|s| s.iter().flat_map(|s| s.chosen.iter().filter_map(|i| s.icons.get(*i).cloned())).collect())
+}
+fn save(places: &HashMap<String, desk::Place>) {
+    let _ = store::save(&places_file(), places);
+}
+/// Let somebody type a new name where the old one stands.
+fn ask_name(h: HWND) {
+    let Some((path, r, scale)) = SCENE.with_borrow(|s| {
+        let s = s.as_ref()?;
+        let i = *s.chosen.first().filter(|_| s.chosen.len() == 1)?;
+        Some((s.icons[i].path.clone(), desk::name_rect(&s.rect(i), s.scale), s.scale)).filter(|a| a.0 != desk::BIN)
+    }) else {
+        return;
+    };
+    let mut p = POINT { x: r.left, y: r.top };
+    let _ = unsafe { ClientToScreen(h, &mut p) };
+    let _ = rename::ask(&path, RECT { left: p.x, top: p.y, right: p.x + r.right - r.left, bottom: p.y + r.bottom - r.top }, scale, h, RENAME);
 }
 
 /// The name Explorer gives the window with its icons.
@@ -371,6 +521,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     show(v);
                 }
             }
+            WM_CTLCOLOREDIT => return rename::colours(w),
             // The bar came, went or changed its height.
             WM_SETTINGCHANGE if w.0 == SPI_SETWORKAREA.0 as usize => {
                 SCENE.with_borrow_mut(|s| s.iter_mut().for_each(Scene::place));
@@ -391,29 +542,72 @@ unsafe extern "system" fn icons(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESUL
                 let icons = desk::items(scale);
                 SCENE.with_borrow_mut(|s| {
                     if let Some(s) = s {
-                        let kept = s.chosen.and_then(|i| s.icons.get(i)).and_then(|was| icons.iter().position(|i| i.path == was.path));
-                        (s.icons, s.hover, s.chosen) = (icons, None, kept);
+                        let find = |i: &usize| s.icons.get(*i).and_then(|was| icons.iter().position(|i| i.path == was.path));
+                        (s.chosen, s.last) = (s.chosen.iter().filter_map(find).collect(), s.last.as_ref().and_then(find));
+                        (s.icons, s.hover, s.press) = (icons, None, None);
                         s.place();
                     }
                 });
                 show(h);
             }
+            RENAME => {
+                let Some((path, name)) = rename::answer() else { return LRESULT(0) };
+                let to = std::path::Path::new(&path).with_file_name(&name).to_string_lossy().into_owned();
+                // It stays where it is, whatever its name.
+                SCENE.with_borrow_mut(|s| {
+                    if let Some(s) = s {
+                        s.keep();
+                        if let Some(p) = s.saved.get(&path).copied() {
+                            s.saved.insert(to.clone(), p);
+                        }
+                        save(&s.saved);
+                    }
+                });
+                if rename::rename(h, &path, &name).is_ok() {
+                    SCENE.with_borrow_mut(|s| s.iter_mut().flat_map(|s| &mut s.icons).filter(|i| i.path == path).for_each(|i| i.path = to.clone()));
+                }
+                SendMessageW(h, CHANGED, None, None);
+            }
             WM_MOUSEMOVE => {
-                change(h, |s| s.hover = s.hit(point(l).0, point(l).1));
+                change(h, |s| s.moved(point(l)));
                 let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 });
             }
             WM_MOUSELEAVE => change(h, |s| s.hover = None),
-            WM_LBUTTONDOWN | WM_RBUTTONDOWN => change(h, |s| s.chosen = s.hit(point(l).0, point(l).1)),
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
+                const SHIFT: usize = 4;
+                const CTRL: usize = 8;
+                if m == WM_LBUTTONDOWN {
+                    SetCapture(h);
+                }
+                change(h, |s| s.down(point(l), m == WM_LBUTTONDOWN, w.0 & CTRL != 0, w.0 & SHIFT != 0));
+            }
+            WM_LBUTTONUP => {
+                if change(h, Scene::up) {
+                    SCENE.with_borrow(|s| s.iter().for_each(|s| save(&s.saved)));
+                }
+                let _ = ReleaseCapture();
+            }
+            // Something else has taken the mouse: nothing was dragged.
+            WM_CAPTURECHANGED => change(h, |s| s.press = None),
             WM_LBUTTONDBLCLK => chosen().iter().for_each(desk::open),
             WM_RBUTTONUP => {
                 let mut p = POINT { x: point(l).0, y: point(l).1 };
                 let _ = ClientToScreen(h, &mut p);
-                let _ = desk::menu(h, chosen().map(|i| i.path).as_deref(), p.x, p.y);
+                let paths: Vec<String> = chosen().into_iter().map(|i| i.path).collect();
+                if desk::menu(h, &paths, p.x, p.y).unwrap_or(false) {
+                    ask_name(h);
+                }
             }
             WM_KEYDOWN => match VIRTUAL_KEY(w.0 as u16) {
                 VK_RETURN => chosen().iter().for_each(desk::open),
-                k @ (VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT) => change(h, |s| s.chosen = desk::step(s.chosen, s.places.len(), s.rows, k)),
-                VK_ESCAPE => change(h, |s| s.chosen = None),
+                k @ (VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT) => change(h, |s| s.only(desk::step(s.last, &s.places, k))),
+                VK_ESCAPE => change(h, |s| {
+                    if s.press.take().is_none() {
+                        s.only(None);
+                    }
+                }),
+                VK_F2 => ask_name(h),
+                VK_A if crate::util::pressed(VK_CONTROL) => change(h, |s| s.chosen = (0..s.places.len()).collect()),
                 _ => {}
             },
             WM_INITMENUPOPUP | WM_DRAWITEM | WM_MEASUREITEM | WM_MENUCHAR => return desk::menu_message(m, w, l).unwrap_or_else(|| DefWindowProcW(h, m, w, l)),
@@ -472,6 +666,7 @@ fn desktop() -> Option<Sender<Sender<bool>>> {
         );
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&m);
             DispatchMessageW(&m);
         }
     });
@@ -530,6 +725,35 @@ mod tests {
         .join()
         .unwrap();
     }
+    fn test_scene(names: &[&str], size: (i32, i32)) -> Scene {
+        let icons: Vec<_> = names.iter().map(|n| desk::Item::plain(n)).collect();
+        let grid = desk::Grid::new(&RECT { left: 0, top: 0, right: size.0, bottom: size.1 }, 1.0);
+        let places = grid.fill(&vec![None; icons.len()]);
+        Scene { at: (0, 0), size, parts: vec![], icons, places, grid, saved: HashMap::new(), scale: 1.0, hover: None, chosen: BTreeSet::new(), last: None, press: None, sheet: None }
+    }
+    #[test]
+    fn several_are_dragged_together() {
+        let mut s = test_scene(&["a", "b", "c"], (400, 400));
+        let mid = |s: &Scene, i: usize| (s.rect(i).left + 40, s.rect(i).top + 40);
+        s.down(mid(&s, 0), true, false, false);
+        assert!(!s.up());
+        s.down(mid(&s, 1), true, true, false);
+        assert!(!s.up());
+        let from = mid(&s, 1);
+        s.down(from, true, false, false);
+        s.moved((from.0 + 2, from.1));
+        assert_eq!(s.rect(1).left, 12, "a click may tremble");
+        s.moved((from.0 + 190, from.1));
+        assert_eq!((s.rect(0).left, s.rect(1).left, s.rect(2).left), (202, 202, 12));
+        assert!(s.up());
+        assert_eq!(s.places, [(2, 0), (2, 1), (0, 2)]);
+        assert_eq!((s.chosen.len(), s.saved["c"]), (2, (0, 2)));
+        // A click on one of them chooses only that.
+        s.down(mid(&s, 0), true, false, false);
+        assert_eq!(s.chosen.len(), 2);
+        s.up();
+        assert_eq!(s.chosen, [0].into());
+    }
     /// Never shown, so nothing but the messages sent here arrives.
     #[test]
     fn icons_can_be_chosen_with_mouse_and_keys() {
@@ -537,19 +761,33 @@ mod tests {
             let hi = GetModuleHandleW(None).unwrap();
             RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(icons), hInstance: hi.into(), lpszClassName: w!("LeisteDesk"), ..Default::default() });
             let h = CreateWindowExW(WS_EX_TOOLWINDOW, w!("LeisteDesk"), None, WS_POPUP, 0, 0, 400, 400, None, None, Some(hi.into()), None).unwrap();
-            let all: Vec<desk::Item> = ["a", "b"].map(desk::Item::plain).into();
+            SCENE.set(Some(Scene { saved: [("b".to_string(), (0, 1)), ("c".to_string(), (2, 0))].into(), ..test_scene(&["a", "b", "c"], (400, 400)) }));
+            SCENE.with_borrow_mut(|s| s.as_mut().map(|s| s.places = vec![(0, 0), (0, 1), (2, 0)]));
             let (w, tall) = desk::cell(1.0);
-            SCENE.set(Some(Scene { at: (0, 0), size: (400, 400), parts: vec![], icons: all, places: vec![(0, 0), (0, tall)], rows: 2, scale: 1.0, hover: None, chosen: None, sheet: None }));
-            let send = |m, k: usize, x: i32, y: i32| {
+            // In the middle of a place, or in that of a free one.
+            let at = |c: i32, r: i32| (12 + c * w + w / 2, 12 + r * tall + tall / 2);
+            let send = |m, k: usize, (x, y): (i32, i32)| {
                 SendMessageW(h, m, Some(WPARAM(k)), Some(LPARAM((y << 16 | x) as isize)));
-                SCENE.with_borrow(|s| s.as_ref().map(|s| (s.hover, s.chosen)).unwrap())
+                SCENE.with_borrow(|s| s.as_ref().map(|s| (s.hover, s.chosen.iter().copied().collect::<Vec<_>>())).unwrap())
             };
-            assert_eq!(send(WM_MOUSEMOVE, 0, 5, 5), (Some(0), None));
-            assert_eq!(send(WM_LBUTTONDOWN, 0, 5, tall + 5), (Some(0), Some(1)));
-            assert_eq!(send(WM_KEYDOWN, VK_UP.0 as usize, 0, 0).1, Some(0));
-            assert_eq!(chosen().unwrap().path, "a");
-            assert_eq!(send(WM_MOUSELEAVE, 0, 0, 0), (None, Some(0)));
-            assert_eq!(send(WM_LBUTTONDOWN, 0, w + 5, 5).1, None);
+            let (shift, ctrl) = (4, 8);
+            assert_eq!(send(WM_MOUSEMOVE, 0, at(0, 0)), (Some(0), vec![]));
+            assert_eq!(send(WM_LBUTTONDOWN, 0, at(0, 1)).1, [1]);
+            send(WM_LBUTTONUP, 0, at(0, 1));
+            assert_eq!(send(WM_KEYDOWN, VK_UP.0 as usize, (0, 0)).1, [0]);
+            assert_eq!(chosen()[0].path, "a");
+            assert_eq!(send(WM_MOUSELEAVE, 0, (0, 0)), (None, vec![0]));
+            for (key, place, want) in [(ctrl, at(2, 0), vec![0, 2]), (ctrl, at(0, 0), vec![2]), (shift, at(0, 1), vec![0, 1]), (0, at(1, 1), vec![])] {
+                assert_eq!(send(WM_LBUTTONDOWN, key, place).1, want);
+                assert_eq!(send(WM_LBUTTONUP, key, place).1, want);
+            }
+            // A frame around the first column. Escape ends it.
+            send(WM_LBUTTONDOWN, 0, (3, 3));
+            assert_eq!(send(WM_MOUSEMOVE, 0, at(0, 1)).1, [0, 1]);
+            assert_eq!(send(WM_LBUTTONUP, 0, at(0, 1)).1, [0, 1]);
+            // The menu is for all that are chosen, but not when it is opened on another one.
+            assert_eq!(send(WM_RBUTTONDOWN, 0, at(0, 1)).1, [0, 1]);
+            assert_eq!(send(WM_RBUTTONDOWN, 0, at(2, 0)).1, [2]);
         })
         .join()
         .unwrap();
@@ -563,18 +801,7 @@ mod tests {
             let hi = GetModuleHandleW(None).unwrap();
             RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("LeisteBack"), ..Default::default() });
             let plain = Pixels { w: 200, h: 220, bgra: [200, 0, 0, 255].repeat(200 * 220) };
-            let s = Scene {
-                at: (0, 0),
-                size: (200, 220),
-                parts: vec![(0, 0, plain)],
-                icons: vec![desk::Item::plain("a")],
-                places: vec![(0, 0)],
-                rows: 1,
-                scale: 1.0,
-                hover: None,
-                chosen: Some(0),
-                sheet: None,
-            };
+            let s = Scene { parts: vec![(0, 0, plain)], chosen: [0].into(), ..test_scene(&["a"], (200, 220)) };
             SCENE.set(Some(s));
             // Below all windows for a moment. Windows paints nothing that lies beside the screens.
             let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("LeisteBack"), None, WS_POPUP, 0, 0, 200, 220, None, None, Some(hi.into()), None).unwrap();
@@ -592,7 +819,7 @@ mod tests {
                 let (dc, b) = (CreateCompatibleDC(Some(screen)), CreateCompatibleBitmap(screen, 200, 220));
                 let old = SelectObject(dc, b.into());
                 assert!(PrintWindow(h, dc, 2).as_bool());
-                let c = [(46, 30), (150, 180)].map(|(x, y)| GetPixel(dc, x, y).0.to_le_bytes());
+                let c = [(58, 42), (150, 180)].map(|(x, y)| GetPixel(dc, x, y).0.to_le_bytes());
                 println!("{what}: glass {:?}, beside it {:?}", c[0], c[1]);
                 SelectObject(dc, old);
                 let _ = DeleteObject(b.into());
@@ -618,7 +845,7 @@ mod tests {
     #[test]
     fn every_screen_gets_its_picture() {
         let plain = |v: u8| Pixels { w: 4, h: 4, bgra: [v, v, v, 255].repeat(16) };
-        let s = Scene { at: (0, -4), size: (4, 8), parts: vec![(0, 0, plain(50)), (0, 4, plain(200))], icons: vec![], places: vec![], rows: 1, scale: 1.0, hover: None, chosen: None, sheet: None };
+        let s = Scene { parts: vec![(0, 0, plain(50)), (0, 4, plain(200))], ..test_scene(&[], (4, 8)) };
         unsafe {
             let screen = GetDC(None);
             let dc = CreateCompatibleDC(Some(screen));

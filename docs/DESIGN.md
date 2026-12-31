@@ -192,7 +192,9 @@ copies Explorer's updated rectangle back, so in-process, elevated, and third-par
 Not there yet: app bars of other programs, Win+Left and Win+Right, icons on the desktop, starting programs at sign-in.
 
 The icons lie in a see-through window over the wallpaper, so programs with moving wallpapers can put theirs in between. They are on the main screen, in columns up to the bar. Glass lies only under the one pointed at
-or chosen. Their menu is the one of Windows. They cannot be dragged, renamed or chosen several at once yet.
+or chosen. Their menu is the one of Windows. Several can be
+chosen with Ctrl, Shift or a frame, and dragged to another place. Once somebody has done that, all places are kept in `desk.json`.
+Dragging only moves them about the desktop: nothing can be dropped into a folder, a program or onto the desktop yet.
 
 ## Hiding
 
