@@ -103,6 +103,9 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             if st.update.newer().is_some() {
                 v = vec![i(g::DOWNLOAD, tr("Update Leiste"), Act::Open(What::Update)), None];
             }
+            if let Some(back) = super::bar::comes_back(st) {
+                v.extend([i(g::TIMER, &back, Act::Open(What::Settings(Page::General))), i(g::ADD, tr("15 minutes more"), Act::AloneMore), None]);
+            }
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),

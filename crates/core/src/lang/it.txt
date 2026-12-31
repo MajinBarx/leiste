@@ -540,3 +540,6 @@ Try without Explorer = Prova senza Explorer
 Save your work first. Ctrl+Alt+Shift+E brings Explorer back = Salva prima il tuo lavoro. Ctrl+Alt+Maiusc+E ripristina Explorer
 Leiste is then the taskbar and the desktop. Store apps and the Windows settings do not open until Explorer is back. = Leiste diventa la barra delle applicazioni e il desktop. Le app dello Store e le impostazioni di Windows non si aprono finché Explorer non torna.
 How long it lasts = Per quanto tempo
+Explorer comes back in {} = Explorer torna tra {}
+15 minutes more = Altri 15 minuti
+Click for 15 minutes more = Fai clic per altri 15 minuti

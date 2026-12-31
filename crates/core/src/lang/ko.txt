@@ -542,3 +542,6 @@ Try without Explorer = 탐색기 없이 사용해 보기
 Save your work first. Ctrl+Alt+Shift+E brings Explorer back = 먼저 작업을 저장하세요. Ctrl+Alt+Shift+E를 누르면 탐색기가 돌아옵니다
 Leiste is then the taskbar and the desktop. Store apps and the Windows settings do not open until Explorer is back. = 그동안 Leiste가 작업 표시줄과 바탕 화면이 됩니다. 스토어 앱과 Windows 설정은 탐색기가 돌아올 때까지 열리지 않습니다.
 How long it lasts = 사용 시간
+Explorer comes back in {} = {} 후 탐색기가 돌아옵니다
+15 minutes more = 15분 연장
+Click for 15 minutes more = 클릭하면 15분 연장됩니다

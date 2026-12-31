@@ -39,6 +39,8 @@ pub enum Tick {
     Stats,
     /// Something the pill shows has run out.
     Pill,
+    /// Explorer comes back soon.
+    Alone,
     Windows,
     /// Is anything covering a screen?
     Look,
@@ -257,6 +259,7 @@ impl App {
         st.screen = store::load(&file("screen.json"));
         st.battery = power::battery();
         st.autostart = crate::install::autostart();
+        st.alone_until = crate::guard::until();
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
@@ -347,6 +350,7 @@ impl App {
         for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Look] {
             a.at(t, now);
         }
+        a.warn_alone();
         if run.setup {
             a.open(What::Setup, None, None);
             return Ok(a);
@@ -547,7 +551,7 @@ impl App {
         match t {
             Tick::Minute => {
                 self.st.now = util::local_now();
-                self.dirty |= topic::CLOCK | topic::AGENDA;
+                self.dirty |= topic::CLOCK | topic::AGENDA | if self.st.alone_until.is_some() { topic::VIEW } else { 0 };
                 self.power();
                 self.screen_time();
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
@@ -575,6 +579,15 @@ impl App {
                     },
                 };
                 let _ = self.to.stats.send(ask);
+            }
+            Tick::Alone => {
+                if let Some(left) = self.st.alone_left() {
+                    self.say(&tr("Explorer comes back in {}").replace("{}", &left), tr("Click for 15 minutes more"));
+                    if let Some(t) = &mut self.st.toast {
+                        t.to = To::Alone;
+                        t.until += Duration::from_secs(10);
+                    }
+                }
             }
             Tick::Pill => {
                 let now = Instant::now();
@@ -2047,6 +2060,14 @@ impl App {
             Some(News::Updated) => self.say_update(&tr("Leiste is now {}").replace("{}", &own), tr("Click to see what is new")),
             Some(News::Failed(v)) => self.say_update(&tr("Leiste {} did not start").replace("{}", &v), &tr("So this is {} again").replace("{}", &own)),
             None => {}
+        }
+    }
+    /// Say in time that Explorer comes back.
+    pub fn warn_alone(&mut self) {
+        self.cancel(Tick::Alone);
+        if let Some(t) = self.st.alone_until {
+            let now = Instant::now();
+            self.at(Tick::Alone, t.checked_sub(ALONE_SOON).unwrap_or(now).max(now));
         }
     }
     /// A word about a version; a click on it shows more.

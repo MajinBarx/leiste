@@ -540,3 +540,6 @@ Try without Explorer = Попробовать без Проводника
 Save your work first. Ctrl+Alt+Shift+E brings Explorer back = Сначала сохраните работу. Ctrl+Alt+Shift+E вернёт Проводник
 Leiste is then the taskbar and the desktop. Store apps and the Windows settings do not open until Explorer is back. = Leiste станет панелью задач и рабочим столом. Приложения из Store и параметры Windows не откроются, пока Проводник не вернётся.
 How long it lasts = На какое время
+Explorer comes back in {} = Проводник вернётся через {}
+15 minutes more = Ещё 15 минут
+Click for 15 minutes more = Нажмите, чтобы добавить 15 минут

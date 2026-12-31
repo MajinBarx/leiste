@@ -543,3 +543,6 @@ Try without Explorer = エクスプローラーなしで試す
 Save your work first. Ctrl+Alt+Shift+E brings Explorer back = 先に作業を保存してください。Ctrl+Alt+Shift+E でエクスプローラーに戻ります
 Leiste is then the taskbar and the desktop. Store apps and the Windows settings do not open until Explorer is back. = その間は Leiste がタスク バーとデスクトップになります。ストア アプリと Windows の設定は、エクスプローラーが戻るまで開きません。
 How long it lasts = 試す時間
+Explorer comes back in {} = あと {} でエクスプローラーに戻ります
+15 minutes more = 15 分延長
+Click for 15 minutes more = クリックで 15 分延長

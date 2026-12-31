@@ -543,3 +543,6 @@ Try without Explorer = 试用无资源管理器模式
 Save your work first. Ctrl+Alt+Shift+E brings Explorer back = 请先保存工作。按 Ctrl+Alt+Shift+E 可恢复资源管理器
 Leiste is then the taskbar and the desktop. Store apps and the Windows settings do not open until Explorer is back. = 期间由 Leiste 充当任务栏和桌面。资源管理器恢复之前，应用商店的应用和 Windows 设置无法打开。
 How long it lasts = 试用时长
+Explorer comes back in {} = 资源管理器将在 {} 后恢复
+15 minutes more = 延长 15 分钟
+Click for 15 minutes more = 点击可延长 15 分钟

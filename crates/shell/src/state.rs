@@ -250,6 +250,8 @@ pub enum Act {
     RestartExplorer,
     /// Be the shell instead of Explorer for a while, or bring it back.
     Alone(bool),
+    /// More time without Explorer.
+    AloneMore,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -297,6 +299,8 @@ pub enum To {
     /// Whoever sent it.
     Sender,
     Update,
+    /// More time without Explorer.
+    Alone,
     /// Where this file is.
     File(String),
 }
@@ -347,6 +351,9 @@ pub struct Shot {
     pub away: bool,
 }
 
+/// So long before Explorer comes back it is said, and stays in the pill.
+pub const ALONE_SOON: Duration = Duration::from_secs(120);
+
 /// What the pill is showing while closed; the first that applies.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pill {
@@ -359,6 +366,8 @@ pub enum Pill {
     Media,
     /// When it starts, and its title.
     Next(i64, String),
+    /// Explorer comes back.
+    Alone,
     Idle,
 }
 
@@ -427,6 +436,8 @@ pub struct State {
     /// The jump list of the app whose menu was open last.
     pub jumps: (String, Vec<os::jump::Jump>),
     pub timer: Option<Timer>,
+    /// When Explorer comes back, while there is none.
+    pub alone_until: Option<Instant>,
     /// Since when the screen is being filmed.
     pub recording: Option<Instant>,
 
@@ -517,6 +528,7 @@ impl State {
             wallpapers: vec![],
             recent: vec![],
             timer: None,
+            alone_until: None,
             recording: None,
             jumps: Default::default(),
             tab: Tab::Stash,
@@ -626,6 +638,8 @@ impl State {
             Pill::Code
         } else if self.recording.is_some() {
             Pill::Recording
+        } else if self.alone_until.is_some_and(|t| t <= now + ALONE_SOON) {
+            Pill::Alone
         } else if self.timer.is_some() {
             Pill::Timer
         } else if self.track.as_ref().is_some_and(|t| t.playing) {
@@ -634,9 +648,16 @@ impl State {
             Pill::Next(start, title.into())
         } else if self.track.is_some() {
             Pill::Media
+        } else if self.alone_until.is_some() {
+            Pill::Alone
         } else {
             Pill::Idle
         }
+    }
+    /// How long there is no Explorer yet, in words. Rounded up, so that it never says nothing.
+    pub fn alone_left(&self) -> Option<String> {
+        let s = self.alone_until?.saturating_duration_since(Instant::now()).as_secs() as i64;
+        Some(smooth_core::i18n::span((s / 60 + 1) * 60))
     }
     /// Does a program want the user?
     pub fn alert(&self, t: &Task) -> bool {
@@ -718,5 +739,13 @@ mod tests {
         st.now = d.at(23 * 60 + 30);
         st.own = vec![own("Birthday", d.add(1).at(0))];
         assert_eq!(st.next_event(), None);
+        // The end of the time without Explorer matters more only when it is near.
+        let min = |m: u64| Some(Instant::now() + Duration::from_secs(m * 60));
+        (st.own, st.alone_until) = (vec![], min(10));
+        assert_eq!((st.pill(), st.alone_left().as_deref()), (Pill::Alone, Some("10m")));
+        st.timer = Some(Timer { total: 60, ends: Instant::now(), paused: None, focus: false });
+        assert_eq!(st.pill(), Pill::Timer);
+        st.alone_until = min(1);
+        assert_eq!(st.pill(), Pill::Alone);
     }
 }

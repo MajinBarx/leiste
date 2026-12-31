@@ -417,6 +417,14 @@ impl App {
             // The way back for those who do not know the keys.
             Act::RestartExplorer | Act::Alone(false) if smooth_platform::alone::on() => self.quit(),
             Act::Alone(false) => {}
+            Act::AloneMore => {
+                self.st.alone_until = crate::guard::extend();
+                if self.st.toast.as_ref().is_some_and(|t| t.to == To::Alone) {
+                    self.st.toast = None;
+                }
+                self.warn_alone();
+                self.dirty |= topic::PILL | topic::VIEW;
+            }
             // The new copy asks this one to end, and the guard starts the usual one afterwards.
             Act::Alone(true) => {
                 self.close(false);

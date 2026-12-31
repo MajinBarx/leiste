@@ -541,3 +541,6 @@ Try without Explorer = Kipróbálás az Explorer nélkül
 Save your work first. Ctrl+Alt+Shift+E brings Explorer back = Előbb mentsd el a munkádat. A Ctrl+Alt+Shift+E visszahozza az Explorert
 Leiste is then the taskbar and the desktop. Store apps and the Windows settings do not open until Explorer is back. = Ilyenkor a Leiste a tálca és az asztal. Az áruházi alkalmazások és a Windows beállításai csak az Explorer visszatérése után nyílnak meg.
 How long it lasts = Mennyi időre
+Explorer comes back in {} = Az Explorer visszatér: {}
+15 minutes more = Még 15 perc
+Click for 15 minutes more = Kattints még 15 percért

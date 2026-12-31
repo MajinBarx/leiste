@@ -544,3 +544,6 @@ Try without Explorer = Dùng thử khi không có Explorer
 Save your work first. Ctrl+Alt+Shift+E brings Explorer back = Hãy lưu công việc trước. Ctrl+Alt+Shift+E để đưa Explorer trở lại
 Leiste is then the taskbar and the desktop. Store apps and the Windows settings do not open until Explorer is back. = Khi đó Leiste là thanh tác vụ và màn hình nền. Ứng dụng Store và cài đặt Windows sẽ không mở cho đến khi Explorer trở lại.
 How long it lasts = Trong bao lâu
+Explorer comes back in {} = Explorer trở lại sau {}
+15 minutes more = Thêm 15 phút
+Click for 15 minutes more = Nhấp để thêm 15 phút

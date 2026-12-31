@@ -218,6 +218,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
+        "menu-bar" => {
+            st.alone_until = Some(Instant::now() + Duration::from_secs(12 * 60 - 5));
+            What::Menu(Menu::Bar)
+        }
         "menu" => {
             let to = smooth_platform::jump::To::File(String::new());
             st.jumps = (
@@ -249,6 +253,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "code" => {}
                     "recording" => st.recording = Some(Instant::now() - Duration::from_secs(83)),
                     "volume" => st.volume_until = Some(soon),
+                    "alone" => (st.alone_until, st.track, st.events) = (Some(Instant::now() + Duration::from_secs(12 * 60 - 5)), None, vec![]),
                     "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true }),
                     _ => {}
                 }

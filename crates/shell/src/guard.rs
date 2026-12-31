@@ -3,6 +3,7 @@
 use smooth_platform::{alone, taskbar, util};
 use std::os::windows::process::CommandExt;
 use std::process::Command;
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use windows::core::HSTRING;
 use windows::Win32::Foundation::*;
@@ -32,6 +33,34 @@ pub fn detach(pid: u32, more: &str) {
 pub fn minutes(arg: &str) -> u32 {
     arg.parse().unwrap_or(15).clamp(1, 60)
 }
+/// What "more time" adds, and how much there can be from now on.
+const MORE: Duration = Duration::from_secs(15 * 60);
+const MOST: Duration = Duration::from_secs(60 * 60);
+/// Both processes work this out for themselves, from the same end.
+fn later(end: Instant, now: Instant) -> Instant {
+    (end + MORE).min(now + MOST).max(end)
+}
+/// When Explorer comes back, and the semaphore that asks the guard for more time.
+static TIME: Mutex<Option<(Instant, isize)>> = Mutex::new(None);
+fn time() -> MutexGuard<'static, Option<(Instant, isize)>> {
+    TIME.lock().unwrap_or_else(|e| e.into_inner())
+}
+pub fn until() -> Option<Instant> {
+    time().map(|t| t.0)
+}
+/// Ask for more time without Explorer. Returns the new end, or the old one if the guard cannot be asked.
+pub fn extend() -> Option<Instant> {
+    let mut t = time();
+    if let Some((end, more)) = t.as_mut() {
+        if unsafe { ReleaseSemaphore(HANDLE(*more as _), 1, None) }.is_ok() {
+            *end = later(*end, Instant::now());
+        }
+    }
+    t.map(|t| t.0)
+}
+fn more(pid: u32) -> HSTRING {
+    HSTRING::from(format!("Local\\LeisteAloneMore-{pid}"))
+}
 fn ready(pid: u32) -> HSTRING {
     HSTRING::from(format!("Local\\LeisteAlone-{pid}"))
 }
@@ -43,8 +72,11 @@ pub fn try_alone(minutes: u32) -> std::io::Result<()> {
 pub fn start_alone(minutes: u32) -> bool {
     unsafe {
         let Ok(e) = CreateEventW(None, true, false, &ready(std::process::id())) else { return false };
+        // It counts, so that pressing twice in a row is not taken for once. Kept until the process ends.
+        let Ok(m) = CreateSemaphoreW(None, 0, 1000, &more(std::process::id())) else { return false };
         spawn("--guard", std::process::id(), &minutes.to_string());
         let there = WaitForSingleObject(e, 10_000) == WAIT_OBJECT_0;
+        *time() = there.then(|| (Instant::now() + Duration::from_secs(minutes as u64 * 60), m.0 as isize));
         let _ = CloseHandle(e);
         there
     }
@@ -57,15 +89,23 @@ pub fn watch_alone(pid: u32, minutes: u32) {
         if RegisterHotKey(None, 1, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, VK_E.0 as u32).is_err() {
             return;
         }
+        let Ok(m) = OpenSemaphoreW(SYNCHRONIZATION_SYNCHRONIZE, false, &more(pid)) else { return };
         let Ok(e) = OpenEventW(EVENT_MODIFY_STATE, false, &ready(pid)) else { return };
         let _ = SetEvent(e);
         let _ = CloseHandle(e);
-        let end = Instant::now() + Duration::from_secs(minutes as u64 * 60);
+        let mut end = Instant::now() + Duration::from_secs(minutes as u64 * 60);
         loop {
             let left = end.saturating_duration_since(Instant::now());
             // The process has ended, or its time is up.
-            if left.is_zero() || MsgWaitForMultipleObjects(Some(&[p]), false, left.as_millis() as u32, QS_ALLINPUT) == WAIT_OBJECT_0 {
+            if left.is_zero() {
                 break;
+            }
+            let why = MsgWaitForMultipleObjects(Some(&[p, m]), false, left.as_millis() as u32, QS_ALLINPUT);
+            if why == WAIT_OBJECT_0 {
+                break;
+            }
+            if why.0 == WAIT_OBJECT_0.0 + 1 {
+                end = later(end, Instant::now());
             }
             let (mut m, mut pressed) = (MSG::default(), false);
             while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
@@ -166,5 +206,18 @@ pub fn ended(pid: u32, time: Duration) -> bool {
         let gone = WaitForSingleObject(p, time.as_millis() as u32) == WAIT_OBJECT_0;
         let _ = CloseHandle(p);
         gone
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn more_time_has_an_end() {
+        let (now, min) = (Instant::now(), |m: u64| Duration::from_secs(m * 60));
+        assert_eq!(later(now + min(2), now), now + min(17));
+        assert_eq!(later(now + min(50), now), now + min(60));
+        // Never less than there was.
+        assert_eq!(later(now + min(61), now), now + min(61));
     }
 }

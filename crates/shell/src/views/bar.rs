@@ -100,6 +100,11 @@ fn detail(st: &State, i: Island) -> String {
     }
 }
 
+/// When Explorer comes back.
+pub fn comes_back(st: &State) -> Option<String> {
+    Some(tr("Explorer comes back in {}").replace("{}", &st.alone_left()?))
+}
+
 /// Islands that are one big button: what they are called and what they open.
 fn whole(st: &State, i: Island) -> Option<(String, Act)> {
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
@@ -112,6 +117,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                     match &t.to {
                         To::Sender => Act::NoteOpen(t.note.id),
                         To::Update => Act::Open(What::Update),
+                        To::Alone => Act::AloneMore,
                         To::File(p) => Act::Reveal(p.clone()),
                     },
                 )
@@ -119,6 +125,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
+            Pill::Alone => (comes_back(st)?, Act::Toggle(What::Home)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
         Island::Memory => w("Memory"),
@@ -558,6 +565,20 @@ fn pill(f: &mut Flow, st: &State) {
                 let r = r.center(30.0, 30.0);
                 let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
                 ui.icon_button(r, gl, l, Act::TimerPause);
+            });
+            f.gap(8.0);
+        }
+        Pill::Alone => {
+            let Some(left) = st.alone_left() else { return };
+            f.gap(16.0);
+            f.icon(g::TIMER, 15.0, c.dim);
+            f.gap(9.0);
+            f.text(&left, 15.0, 600, c.text);
+            f.gap(8.0);
+            f.text(tr("Without Explorer"), 12.5, 400, c.dim);
+            f.gap(8.0);
+            f.add(30.0, |ui, r| {
+                ui.icon_button(r.center(30.0, 30.0), g::ADD, tr("15 minutes more"), Act::AloneMore);
             });
             f.gap(8.0);
         }

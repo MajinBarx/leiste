@@ -182,7 +182,8 @@ copies Explorer's updated rectangle back, so in-process, elevated, and third-par
 `leiste --alone 15`, or the switch on the first page of the settings, is a trial of being the whole shell (`platform/alone.rs`). Nothing is registered: signing in always starts Explorer.
 
 1. A guard of its own kind starts first (`guard::watch_alone`). It holds Ctrl+Alt+Shift+E and the clock, so both work even if the main process hangs.
-   Without its answer nothing else happens.
+   Without its answer nothing else happens. "15 minutes more" reaches it over a semaphore, up to an hour from then on. The pill shows how long
+   it still lasts when it has nothing else to say, and always in the last two minutes.
 2. `explorer.txt` is written, and Explorer gets the message that "Exit Explorer" sends. It is never killed: Windows would start it again.
 3. A window called `Progman` with the wallpaper becomes the shell window. While there is one, opening a folder does not start all of Explorer.
 4. The tray host has nobody to pass things on to. The work area is set directly, and Windows is not told about Win, as nobody would answer.

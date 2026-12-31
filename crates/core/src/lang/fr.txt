@@ -541,3 +541,6 @@ Try without Explorer = Essayer sans l'Explorateur
 Save your work first. Ctrl+Alt+Shift+E brings Explorer back = Enregistrez d'abord votre travail. Ctrl+Alt+Maj+E rétablit l'Explorateur
 Leiste is then the taskbar and the desktop. Store apps and the Windows settings do not open until Explorer is back. = Leiste devient alors la barre des tâches et le bureau. Les applications du Store et les paramètres Windows ne s'ouvrent pas avant le retour de l'Explorateur.
 How long it lasts = Pendant combien de temps
+Explorer comes back in {} = Retour de l'Explorateur dans {}
+15 minutes more = 15 minutes de plus
+Click for 15 minutes more = Cliquez pour 15 minutes de plus

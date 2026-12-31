@@ -543,3 +543,6 @@ Try without Explorer = 試用無檔案總管模式
 Save your work first. Ctrl+Alt+Shift+E brings Explorer back = 請先儲存工作。按 Ctrl+Alt+Shift+E 可恢復檔案總管
 Leiste is then the taskbar and the desktop. Store apps and the Windows settings do not open until Explorer is back. = 期間由 Leiste 擔任工作列和桌面。檔案總管恢復之前，市集應用程式和 Windows 設定無法開啟。
 How long it lasts = 試用時間
+Explorer comes back in {} = 檔案總管將在 {} 後恢復
+15 minutes more = 延長 15 分鐘
+Click for 15 minutes more = 按一下可延長 15 分鐘
