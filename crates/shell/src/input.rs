@@ -1052,6 +1052,7 @@ impl App {
             Key::Shot => self.snip(Snip::Area),
             Key::ShotAgain => self.snip(Snip::Again),
             Key::Record => self.record(),
+            Key::Arrange => self.arrange(self.here()),
             Key::Clips => toggle(self, What::Clips, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
@@ -1112,6 +1113,10 @@ impl App {
         let program = match k {
             VK_L => return util::session::lock(),
             VK_UP | VK_DOWN => return wins::resize(wins::foreground(), k == VK_UP),
+            VK_LEFT | VK_RIGHT => {
+                let h = wins::foreground();
+                return util::thread("half", move || wins::half(h, k == VK_LEFT));
+            }
             VK_S if shift => "ms-screenclip:",
             VK_G => "ms-gamebar:",
             VK_I => "ms-settings:",

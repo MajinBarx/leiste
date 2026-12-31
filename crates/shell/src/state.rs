@@ -176,6 +176,12 @@ pub enum Act {
     CloseApp(String),
     EndTask(String),
     EndProcess(u32),
+    /// Everything that runs from this file.
+    EndProgram(String),
+    /// Something from the jump list of an app.
+    Jump(os::jump::To),
+    /// Windows side by side, or back.
+    Arrange,
     Window(isize),
     ShowDesktop,
     CloseWindow(isize),
@@ -416,6 +422,8 @@ pub struct State {
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
+    /// The jump list of the app whose menu was open last.
+    pub jumps: (String, Vec<os::jump::Jump>),
     pub timer: Option<Timer>,
     /// Since when the screen is being filmed.
     pub recording: Option<Instant>,
@@ -508,6 +516,7 @@ impl State {
             recent: vec![],
             timer: None,
             recording: None,
+            jumps: Default::default(),
             tab: Tab::Stash,
             day: Date::of(now),
             month: false,

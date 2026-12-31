@@ -39,6 +39,15 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             let open = windows > 0;
             let game = id.starts_with("steam:");
             let mut v = vec![];
+            // They arrive a moment later. On top, as the menu grows upwards and nothing slips from under the pointer.
+            let jumps = if st.jumps.0 == *id { &st.jumps.1[..] } else { &[] };
+            for (task, glyph) in [(false, g::CLOCK), (true, g::RIGHT)] {
+                let some = jumps.iter().filter(|j| j.task == task && (task || st.cfg.search.recent));
+                v.extend(some.map(|j| i(glyph, &j.name, Act::Jump(j.to.clone()))));
+                if v.last().is_some_and(|l| l.is_some()) {
+                    v.push(None);
+                }
+            }
             if open && !game {
                 v.push(i(g::ADD, tr("New window"), Act::NewWindow(id.clone())));
             } else if !open {
@@ -98,6 +107,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
                 None,
+                i(g::APPS, tr("Arrange windows"), Act::Arrange),
                 i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
                 None,

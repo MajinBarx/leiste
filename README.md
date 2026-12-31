@@ -15,6 +15,9 @@ with no browser engine, no background service and no account.
 - **A folder on the bar** for apps and files that opens like the Start menu. Switch it on in the settings of the bar.
 - **A pill in the middle** for music, timers, appointments and notifications.
 - **Screenshots without another program:** Print Screen or Win+Shift+S, drag an area or click a window. It waits in the pill and is on the clipboard. Shift+Print Screen takes the last area again, and T copies the text in it. Arrows, text and pixelating are built in.
+- **Jump lists:** right-click an app for its own tasks and what you opened last.
+- **Windows in order:** Win+Shift+A puts them side by side, once more puts them back.
+- **End programs from search:** type `kill discord`.
 - **Screen recording:** Win+Shift+R, choose an area, and stop it in the pill. An MP4 with the sound of the computer lands in your Videos folder.
 - **Clipboard** with previews, and a search for apps, files and the web.
 - 16 languages, several screens.

@@ -32,6 +32,11 @@ impl App {
             self.say(tr("Show desktop"), tr("That did not work"));
         }
     }
+    pub fn arrange(&mut self, monitor: isize) {
+        self.windows();
+        let all: Vec<isize> = self.st.wins.iter().filter(|w| w.monitor == monitor && !w.minimized).map(|w| w.hwnd).collect();
+        util::thread("arrange", move || wins::arrange(&all, monitor));
+    }
     pub fn act(&mut self, a: Act, at: At) {
         // A menu is gone once something was chosen from it.
         if at.slot == Slot::Menu {
@@ -128,6 +133,26 @@ impl App {
                 if !wins::end_task(pid) {
                     self.say(tr("Windows did not allow it"), "");
                 }
+            }
+            Act::EndProgram(exe) => {
+                self.close(true);
+                // Ending one may take others along, so what counts is whether any is left.
+                wins::running().iter().filter(|p| p.0 == exe).for_each(|p| {
+                    wins::end_task(p.1);
+                });
+                std::thread::sleep(Duration::from_millis(30));
+                if wins::running().iter().any(|p| p.0 == exe) {
+                    self.say(tr("Windows did not allow it"), &util::file_stem(&exe));
+                }
+            }
+            Act::Jump(to) => {
+                self.expect();
+                self.close(false);
+                smooth_platform::jump::open(to);
+            }
+            Act::Arrange => {
+                self.close(true);
+                self.arrange(at.monitor);
             }
             Act::Window(h) => {
                 self.close(false);

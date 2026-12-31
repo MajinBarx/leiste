@@ -100,6 +100,17 @@ pub fn shortcut(query: &str) -> Option<(&'static str, String)> {
     Some((name, format!("{base}{}", encode(rest))))
 }
 
+/// `kill discord`, or `discord beenden`: what is to end.
+pub fn ending(query: &str) -> Option<&str> {
+    let q = query.trim();
+    let verb = |w: &str| ["kill", "taskkill", "end", "quit", "beende", "beenden"].iter().any(|v| w.eq_ignore_ascii_case(v));
+    let (first, rest) = q.split_once(' ')?;
+    if verb(first) {
+        return Some(rest.trim());
+    }
+    q.rsplit_once(' ').filter(|(_, last)| last.eq_ignore_ascii_case("beenden")).map(|(name, _)| name.trim())
+}
+
 pub fn encode(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
@@ -146,6 +157,15 @@ mod tests {
         {
             assert!(score(typed, name).is_some(), "{typed}");
             assert_eq!(score(typed, name), score(name, name), "{typed}");
+        }
+    }
+    #[test]
+    fn what_is_to_end() {
+        assert_eq!(ending("kill  discord "), Some("discord"));
+        assert_eq!(ending("Discord beenden"), Some("Discord"));
+        assert_eq!(ending("beende Visual Studio"), Some("Visual Studio"));
+        for q in ["kill", "discord", "the end", "killer instinct", "end"] {
+            assert_eq!(ending(q), None, "{q}");
         }
     }
     #[test]

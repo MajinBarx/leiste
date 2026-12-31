@@ -1073,6 +1073,12 @@ impl App {
                 st.recent = v;
                 self.dirty |= topic::SEARCH;
             }
+            Msg::Jumps(id, v) => {
+                if st.jumps.0 == id && st.jumps.1 != v {
+                    st.jumps.1 = v;
+                    self.dirty |= topic::VIEW;
+                }
+            }
             Msg::Files(q, v) => {
                 if st.draft(Field::Search).trim() == q {
                     st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
@@ -1841,6 +1847,12 @@ impl App {
         self.shown.tip = None;
         self.cancel(Tick::Tip);
         self.focus = None;
+        if let What::Menu(Menu::App(id)) = &what {
+            if self.st.jumps.0 != *id {
+                self.st.jumps = (id.clone(), vec![]);
+            }
+            jobs::jumps(&self.link, id.clone());
+        }
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
         self.dirty |= topic::VIEW;
         if !self.run.hands_off {

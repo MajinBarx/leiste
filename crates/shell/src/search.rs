@@ -100,6 +100,30 @@ pub fn file_hit(f: &smooth_platform::files::Hit) -> Hit {
     h
 }
 
+/// Programs to end. Only by the beginning of a word, as a mistake would cost somebody their work.
+fn ends(st: &State, what: &str, running: &[(String, u32)]) -> Vec<Hit> {
+    let windows = std::env::var("WINDIR").unwrap_or_default().to_lowercase() + "\\";
+    let mut v: Vec<Hit> = vec![];
+    for (exe, pid) in running {
+        let own = st.wins.iter().find(|w| w.pid == *pid);
+        // Parts of Windows only if they have a window, and the desktop never.
+        let low = exe.to_lowercase();
+        if low.ends_with("\\explorer.exe") || low.starts_with(&windows) && own.is_none() || v.iter().any(|h| matches!(&h.act, Act::EndProgram(e) if e == exe)) {
+            continue;
+        }
+        let stem = smooth_platform::util::file_stem(exe);
+        let id = own.and_then(|w| st.owner.get(&w.hwnd)).or_else(|| st.apps.iter().find(|a| a.target.eq_ignore_ascii_case(exe)).map(|a| &a.id));
+        let name = id.map_or(stem.clone(), |id| st.app_name(id));
+        if let Some(s) = search::score(what, &name).max(search::score(what, &stem)).filter(|s| *s > 450) {
+            let icon = IconRef::App(id.cloned().unwrap_or(exe.clone()));
+            v.push(hit(&tr("End {}").replace("{}", &name), tr("At once; what is not saved is lost"), icon, tr("Command"), Act::EndProgram(exe.clone()), 2000 + s));
+        }
+    }
+    sort(&mut v);
+    v.truncate(4);
+    v
+}
+
 /// Everything that can be answered at once. Files arrive later, from `file_hit`.
 pub fn results(st: &State, query: &str) -> Vec<Hit> {
     let q = query.trim();
@@ -112,6 +136,9 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(s.replace(' ', "")), 1000));
     }
     let words: Vec<&str> = q.split_whitespace().collect();
+    if let Some(what) = search::ending(q).filter(|w| w.chars().count() >= 2) {
+        v.extend(ends(st, what, &smooth_platform::wins::running()));
+    }
     if let Some(s) = quickadd::timer(q) {
         v.push(hit(&format!("{} {}", tr("Timer"), smooth_core::i18n::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
     }
@@ -125,7 +152,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(app_hit(st, &a.id, s + known));
         }
     }
-    let commands: [(&'static str, char, Act); 16] = [
+    let commands: [(&'static str, char, Act); 17] = [
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
         ("Lock", g::LOCK, Act::Session(Session::Lock)),
         ("Sleep", g::MOON, Act::Session(Session::Sleep)),
@@ -138,6 +165,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Copy text", g::TEXT, Act::Snip(Snip::Text)),
         ("The last area again", g::PICTURE, Act::Snip(Snip::Again)),
         ("Screen recording", g::VIDEO, Act::Record),
+        ("Arrange windows", g::APPS, Act::Arrange),
         ("Clipboard", g::STASH, Act::Open(What::Clips)),
         ("Colour picker", g::PICKER, Act::ColorPicker),
         ("Task Manager", g::SPEED, Act::Url("taskmgr.exe".into())),
@@ -208,6 +236,18 @@ mod tests {
         assert_eq!(first("shut"), "Shut down");
         assert_eq!(first("how tall is the eiffel tower"), "how tall is the eiffel tower");
         assert!(results(&st, "  ").is_empty());
+    }
+    #[test]
+    fn only_what_is_meant_can_be_ended() {
+        let win = std::env::var("WINDIR").unwrap();
+        let all: Vec<_> = [r"C:\A\Discord.exe", r"C:\A\Discord.exe", r"C:\A\Record.exe", &format!(r"{win}\System32\conhost.exe"), &format!(r"{win}\explorer.exe")]
+            .iter()
+            .zip(1..)
+            .map(|(p, n)| (p.to_string(), n))
+            .collect();
+        let found = |q: &str| ends(&state(), q, &all).into_iter().map(|h| h.title).collect::<Vec<_>>();
+        assert_eq!(found("disc"), ["End Discord"]);
+        assert!(["cord", "conhost", "explorer", "dscrd"].iter().all(|q| found(q).is_empty()));
     }
     #[test]
     fn pinning_from_the_results_can_be_taken_back() {

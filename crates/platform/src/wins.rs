@@ -291,10 +291,7 @@ pub fn landing(h: isize, x: i32, y: i32) -> Option<Landing> {
                 let all = from(new.rcMonitor);
                 return (was != to).then_some(Landing { monitor: id_of(to), seen: all, place: all, maximized });
             }
-            let mut q = RECT::default();
-            if DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut q as *mut _ as _, size_of::<RECT>() as u32).is_ok() {
-                edges = [q.left - r.left, q.top - r.top, r.right - q.right, r.bottom - q.bottom].map(|e| e.max(0) as f32);
-            }
+            edges = edges_of(w, &r);
         }
         let k = dpi(to) / dpi(was);
         let [l, t, r, b] = edges;
@@ -330,6 +327,87 @@ pub fn move_to(h: isize, l: &Landing) -> bool {
             let _ = ShowWindowAsync(w, SW_MAXIMIZE);
         }
         true
+    }
+}
+/// How far a window with the outline `r` goes beyond what is seen of it: left, top, right, bottom.
+fn edges_of(w: HWND, r: &RECT) -> [f32; 4] {
+    let mut q = RECT::default();
+    let ok = unsafe { DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut q as *mut _ as _, size_of::<RECT>() as u32) }.is_ok();
+    if ok {
+        [q.left - r.left, q.top - r.top, r.right - q.right, r.bottom - q.bottom].map(|e| e.max(0) as f32)
+    } else {
+        [0.0; 4]
+    }
+}
+
+/// A window before and after it was put in order.
+struct Moved {
+    window: isize,
+    was: WINDOWPLACEMENT,
+    from: RECT,
+    to: RECT,
+}
+static ARRANGED: std::sync::Mutex<Vec<Moved>> = std::sync::Mutex::new(vec![]);
+
+fn outline(w: HWND) -> RECT {
+    let mut r = RECT::default();
+    let _ = unsafe { GetWindowRect(w, &mut r) };
+    r
+}
+/// Can its size be changed, and does it answer?
+fn sizeable(h: isize) -> bool {
+    let w = hwnd(h);
+    unsafe { GetWindowLongW(w, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0 && IsWindowVisible(w).as_bool() && !IsIconic(w).as_bool() && !hung(h) }
+}
+/// Show `seen` of it, no longer maximised. Waits for the window.
+fn put(h: isize, seen: Rect) {
+    unsafe {
+        let w = hwnd(h);
+        if IsZoomed(w).as_bool() {
+            let _ = ShowWindow(w, SW_SHOWNOACTIVATE);
+        }
+        let [l, t, r, b] = edges_of(w, &outline(w));
+        let _ = SetWindowPos(w, None, (seen.x - l) as i32, (seen.y - t) as i32, (seen.w + l + r) as i32, (seen.h + t + b) as i32, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+/// Put these windows, front to back, side by side on their screen; once more, and they are back where they were.
+/// Waits for the windows, so not for the thread of the interface.
+pub fn arrange(windows: &[isize], monitor: isize) {
+    let all: Vec<isize> = windows.iter().copied().filter(|h| sizeable(*h)).collect();
+    let Some((l, t, r, b)) = crate::taskbar::work_area(monitor) else { return };
+    let mut moved = ARRANGED.lock().unwrap_or_else(|e| e.into_inner());
+    let before = std::mem::take(&mut *moved);
+    if !all.is_empty() && before.len() == all.len() && before.iter().all(|m| all.contains(&m.window) && outline(hwnd(m.window)) == m.to) {
+        for m in before {
+            let (w, r) = (hwnd(m.window), m.from);
+            unsafe {
+                // Its place comes first: one that was snapped to an edge has another one to go back to later.
+                let _ = SetWindowPlacement(w, &WINDOWPLACEMENT { showCmd: if m.was.showCmd == SW_SHOWMAXIMIZED.0 as u32 { m.was.showCmd } else { SW_SHOWNOACTIVATE.0 as u32 }, ..m.was });
+                if m.was.showCmd != SW_SHOWMAXIMIZED.0 as u32 {
+                    let _ = SetWindowPos(w, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+            }
+        }
+        return;
+    }
+    let mut dpi = (96, 96);
+    let _ = unsafe { GetDpiForMonitor(HMONITOR(monitor as _), MDT_EFFECTIVE_DPI, &mut dpi.0, &mut dpi.1) };
+    let places = smooth_core::layout::tiles(all.len(), from(RECT { left: l, top: t, right: r, bottom: b }), 8.0 * dpi.0 as f32 / 96.0);
+    for (h, place) in all.into_iter().zip(places) {
+        let w = hwnd(h);
+        let mut was = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        let _ = unsafe { GetWindowPlacement(w, &mut was) };
+        let from = outline(w);
+        put(h, place);
+        moved.push(Moved { window: h, was, from, to: outline(w) });
+    }
+}
+/// Win+Left and Win+Right: half of its screen.
+pub fn half(h: isize, left: bool) {
+    let m = unsafe { MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONEAREST) };
+    if let Some((l, t, r, b)) = crate::taskbar::work_area(id_of(m)).filter(|_| sizeable(h)) {
+        let half = (r - l) / 2;
+        put(h, from(if left { RECT { left: l, top: t, right: l + half, bottom: b } } else { RECT { left: l + half, top: t, right: r, bottom: b } }));
     }
 }
 fn id_of(m: HMONITOR) -> isize {
@@ -371,6 +449,32 @@ pub fn is_shell(pid: u32) -> bool {
     let mut p = 0;
     unsafe { GetWindowThreadProcessId(GetShellWindow(), Some(&mut p)) };
     pid == 0 || pid == p
+}
+/// Programs that may be ended by their name: where they are, and their number. Ours is not among them.
+pub fn running() -> Vec<(String, u32)> {
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    let session = |pid: u32| {
+        let mut s = 0;
+        unsafe { ProcessIdToSessionId(pid, &mut s) }.ok().map(|()| s)
+    };
+    let own = (std::process::id(), session(std::process::id()));
+    let ours = process_path(own.0).unwrap_or_default();
+    let mut out = vec![];
+    unsafe {
+        let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
+        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(s, &mut e).is_ok();
+        while more {
+            let pid = e.th32ProcessID;
+            if session(pid) == own.1 {
+                out.extend(process_path(pid).filter(|p| !p.eq_ignore_ascii_case(&ours)).map(|p| (p, pid)));
+            }
+            more = Process32NextW(s, &mut e).is_ok();
+        }
+        let _ = CloseHandle(s);
+    }
+    out
 }
 /// End a program, but never the desktop.
 pub fn end_task(pid: u32) -> bool {
@@ -706,6 +810,47 @@ pub fn describe(exe: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_running_program_is_found_and_ended() {
+        let mut p = std::process::Command::new("ping").args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let there = running();
+        assert!(there.iter().any(|(exe, pid)| *pid == p.id() && exe.to_lowercase().ends_with(r"\ping.exe")));
+        assert!(there.iter().all(|x| x.1 != std::process::id()));
+        assert!(end_task(p.id()));
+        assert_eq!(p.wait().unwrap().code(), Some(1));
+    }
+    /// On a desktop of its own, which nobody sees.
+    #[test]
+    fn windows_are_put_in_order_and_back() {
+        use windows::Win32::System::StationsAndDesktops::*;
+        std::thread::spawn(|| unsafe {
+            let d = CreateDesktopW(w!("LeisteArrange"), None, None, Default::default(), GENERIC_ALL.0, None).unwrap();
+            SetThreadDesktop(d).unwrap();
+            let window = |style, n| id(CreateWindowExW(WS_EX_APPWINDOW, w!("STATIC"), w!("Leiste test"), style | WS_VISIBLE, 50 * n, 60 * n, 700, 500, None, None, None, None).unwrap());
+            let all: Vec<isize> = (1..4).map(|n| window(WS_OVERLAPPEDWINDOW, n)).chain([window(WS_POPUP, 5)]).collect();
+            let _ = ShowWindow(hwnd(all[1]), SW_MAXIMIZE);
+            let m = id_of(MonitorFromWindow(hwnd(all[0]), MONITOR_DEFAULTTOPRIMARY));
+            let places = || all.iter().map(|h| outline(hwnd(*h))).collect::<Vec<_>>();
+            let before = places();
+            arrange(&all, m);
+            let after = places();
+            assert!((0..3).all(|n| before[n] != after[n]) && !IsZoomed(hwnd(all[1])).as_bool());
+            assert_eq!(before[3], after[3], "its size is not ours to change");
+            arrange(&all, m);
+            assert_eq!(places(), before);
+            assert!(IsZoomed(hwnd(all[1])).as_bool());
+            // Moved in between: put in order again, not back.
+            arrange(&all, m);
+            let _ = SetWindowPos(hwnd(all[0]), None, 5, 5, 600, 400, SWP_NOZORDER);
+            arrange(&all, m);
+            assert_eq!(places(), after);
+            half(all[0], true);
+            let (l, _, r, _) = crate::taskbar::work_area(m).unwrap();
+            assert!((outline(hwnd(all[0])).right - (l + (r - l) / 2)).abs() < 20);
+        })
+        .join()
+        .unwrap();
+    }
 
     #[test]
     fn a_window_shows_the_icon_it_was_given() {

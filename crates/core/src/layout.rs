@@ -91,6 +91,20 @@ pub fn land(size: (f32, f32), at: (f32, f32), work: Rect) -> Rect {
     rect(within(at.0 - w / 2.0, work.x, work.right() - w), within(at.1 - h / 2.0, work.y, work.bottom() - h), w, h)
 }
 
+/// Side by side on `area`, the first one with the most room.
+pub fn tiles(n: usize, area: Rect, gap: f32) -> Vec<Rect> {
+    let cols = (n as f32).sqrt().ceil() as usize;
+    let w = (area.w - gap * (cols as f32 + 1.0)) / cols as f32;
+    let mut out = vec![];
+    for c in 0..cols {
+        // The columns on the left get fewer when it does not come out even.
+        let rows = (n + c) / cols;
+        let h = (area.h - gap * (rows as f32 + 1.0)) / rows as f32;
+        out.extend((0..rows).map(|r| rect((area.x + gap + c as f32 * (w + gap)).round(), (area.y + gap + r as f32 * (h + gap)).round(), w.round(), h.round())));
+    }
+    out
+}
+
 /// Tight bounding box `(x, y, w, h)` covering `boxes`, clamped to `0..w` and `0..h`.
 /// Empty input yields `(0, 0, 1, 1)` so an input window stays tiny and never spans the screen.
 pub fn input_bounds(boxes: &[(i32, i32, i32, i32, i32)], w: i32, h: i32) -> (i32, i32, i32, i32) {
@@ -115,6 +129,22 @@ pub fn input_bounds(boxes: &[(i32, i32, i32, i32, i32)], w: i32, h: i32) -> (i32
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tiles_share_the_screen() {
+        let area = rect(-1920.0, 0.0, 1920.0, 1040.0);
+        assert!(tiles(0, area, 8.0).is_empty());
+        assert_eq!(tiles(1, area, 8.0), [rect(-1912.0, 8.0, 1904.0, 1024.0)]);
+        // One large, two on top of each other.
+        assert_eq!(tiles(3, area, 0.0), [rect(-1920.0, 0.0, 960.0, 1040.0), rect(-960.0, 0.0, 960.0, 520.0), rect(-960.0, 520.0, 960.0, 520.0)]);
+        for n in 1..14 {
+            let v = tiles(n, area, 8.0);
+            assert_eq!(v.len(), n);
+            for (i, a) in v.iter().enumerate() {
+                assert!(a.x >= area.x && a.y >= area.y && a.right() <= area.right() && a.bottom() <= area.bottom());
+                assert!(v[..i].iter().all(|b| a.x >= b.right() || a.y >= b.bottom()), "{n}: {a:?}");
+            }
+        }
+    }
     #[test]
     fn a_dropped_window_stays_on_its_screen() {
         let work = rect(-1920.0, 360.0, 1920.0, 1040.0);

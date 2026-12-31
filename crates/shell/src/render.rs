@@ -218,7 +218,16 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
-        "menu" => What::Menu(Menu::App("Notes".into())),
+        "menu" => {
+            let to = smooth_platform::jump::To::File(String::new());
+            st.jumps = (
+                "Notes".into(),
+                [("Shopping list.txt", false), ("Ideas for the summer, with a name that is much too long.txt", false), ("New note", true)]
+                    .map(|(name, task)| smooth_platform::jump::Jump { name: name.into(), to: to.clone(), task })
+                    .into(),
+            );
+            What::Menu(Menu::App("Notes".into()))
+        }
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),

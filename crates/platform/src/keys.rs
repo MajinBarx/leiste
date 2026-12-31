@@ -28,6 +28,8 @@ pub enum Key {
     ShotAgain,
     /// Win+Shift+R: film the screen, or stop.
     Record,
+    /// Win+Shift+A: windows side by side, or back.
+    Arrange,
     /// Ctrl+Win+V: the volume of each app, and where the sound goes.
     Sound,
     /// Alt+Tab pressed; true goes backwards.
@@ -292,7 +294,7 @@ impl Machine {
                     0x52 if on.shot && self.shift => Some(Key::Record),
                     _ if !on.win => None,
                     0x31..=0x39 => Some(Key::App(vk as usize - 0x31, self.shift)),
-                    0x41 if !self.shift => Some(Key::Quick),
+                    0x41 => Some(if self.shift { Key::Arrange } else { Key::Quick }),
                     0x42 if !self.shift => Some(Key::Tray),
                     0x4E if on.notes && !self.shift => Some(Key::Notifications),
                     0x53 | 0x51 if !self.shift => Some(Key::Search),
@@ -310,7 +312,7 @@ impl Machine {
             if self.hidden {
                 self.win_at = now;
                 let alone = !self.alt && !self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RCONTROL.0 as usize];
-                if alone && native(v, self.shift) {
+                if alone && (native(v, self.shift) || on.alone && matches!(v, VK_LEFT | VK_RIGHT)) {
                     return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Native(vk, self.shift)) };
                 }
                 if on.alone {
@@ -510,6 +512,11 @@ mod tests {
         assert!(v[1].swallow && v[2].swallow && v[1].key.is_none());
         assert_eq!(v[3].key, Some(Key::Native(0x45, false)));
         assert!(!v[6].swallow, "Win is up again");
+        // Only then, as a game may want the arrows.
+        for alone in [true, false] {
+            let v: Vec<Verdict> = [LWIN, VK_LEFT.0].iter().scan(Machine::default(), |m, k| Some(m.step(*k, true, &On { deaf: true, alone, ..ALL }, 100, false))).collect();
+            assert_eq!(v[1].key, alone.then_some(Key::Native(VK_LEFT.0, false)));
+        }
     }
     #[test]
     fn when_windows_takes_no_keys_from_us() {
@@ -525,6 +532,8 @@ mod tests {
             assert_eq!((v[5].swallow, v[5].key), (true, None), "Start must not open afterwards");
             assert_eq!(v[6], Verdict::default());
         }
+        let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (VK_LSHIFT.0, true), (VK_A.0, true)]);
+        assert_eq!((v[2].key, v[2].swallow), (Some(Key::Arrange), true));
         let v = run(&mut Machine::default(), &On { deaf: true, ..ALL }, &[(LWIN, true), (0x33, true), (0x33, false), (LWIN, false)]);
         assert_eq!((v[1].key, v[3].key), (Some(Key::App(2, false)), None));
         // Win left to Windows stays with Windows, whatever becomes of our keys.

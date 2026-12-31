@@ -221,6 +221,20 @@ Windows keeps it on its screen otherwise. Everything is posted, never sent, so a
 
 The live picture is moved, not registered again, or it would blink with every step of the mouse.
 
+Win+Shift+A puts the windows of a screen side by side; pressed again, they go back, unless one was moved in between. This waits
+for each window, so it has a thread of its own and leaves out those that hang or have a fixed size.
+
+## Jump lists
+
+An app's own list lies in `CustomDestinations`, in a file named after a checksum of its id. Neither is documented, so whatever
+cannot be read is left out. Apps without one get their last documents, which Windows hands out officially. An entry is opened
+through the shortcut the app stored, as apps from the Store keep more in it than a program and its arguments.
+
+## Ending programs
+
+"kill discord" offers to end everything that runs from one file. Only the beginning of a word counts. The desktop, Leiste itself
+and parts of Windows without a window are never offered.
+
 ## Notification-area icons
 
 Programs send their icons to the window of class `Shell_TrayWnd`. Smooth has one of the same name in front of Explorer's, reads each request, and
