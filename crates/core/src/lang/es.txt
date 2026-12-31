@@ -539,3 +539,7 @@ Arrange windows; again puts them back = Organizar ventanas; otra vez las devuelv
 End {} = Finalizar {}
 At once; what is not saved is lost = Al instante; lo no guardado se pierde
 “kill” and a name ends a program. = «kill» y un nombre cierra un programa.
+Try without Explorer = Probar sin el Explorador
+Save your work first. Ctrl+Alt+Shift+E brings Explorer back = Guarda antes tu trabajo. Ctrl+Alt+Mayús+E recupera el Explorador
+Leiste is then the taskbar and the desktop. Store apps and the Windows settings do not open until Explorer is back. = Leiste pasa a ser la barra de tareas y el escritorio. Las aplicaciones de la Store y la configuración de Windows no se abren hasta que vuelva el Explorador.
+How long it lasts = Durante cuánto tiempo

@@ -537,3 +537,7 @@ Arrange windows; again puts them back = Uspořádat okna; znovu je vrátí
 End {} = Ukončit {}
 At once; what is not saved is lost = Ihned; co není uložené, se ztratí
 “kill” and a name ends a program. = „kill“ a název ukončí program.
+Try without Explorer = Vyzkoušet bez Exploreru
+Save your work first. Ctrl+Alt+Shift+E brings Explorer back = Nejdřív si uložte práci. Ctrl+Alt+Shift+E Explorer vrátí zpět
+Leiste is then the taskbar and the desktop. Store apps and the Windows settings do not open until Explorer is back. = Leiste je pak hlavním panelem i plochou. Aplikace ze Storu a nastavení Windows se otevřou, až bude Explorer zpět.
+How long it lasts = Na jak dlouho

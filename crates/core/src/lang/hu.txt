@@ -537,3 +537,7 @@ Arrange windows; again puts them back = Ablakok elrendezése; még egyszer vissz
 End {} = {} leállítása
 At once; what is not saved is lost = Azonnal; ami nincs mentve, elvész
 “kill” and a name ends a program. = A „kill” és egy név leállít egy programot.
+Try without Explorer = Kipróbálás az Explorer nélkül
+Save your work first. Ctrl+Alt+Shift+E brings Explorer back = Előbb mentsd el a munkádat. A Ctrl+Alt+Shift+E visszahozza az Explorert
+Leiste is then the taskbar and the desktop. Store apps and the Windows settings do not open until Explorer is back. = Ilyenkor a Leiste a tálca és az asztal. Az áruházi alkalmazások és a Windows beállításai csak az Explorer visszatérése után nyílnak meg.
+How long it lasts = Mennyi időre

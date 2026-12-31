@@ -539,3 +539,7 @@ Arrange windows; again puts them back = 排列視窗；再按一次恢復原位
 End {} = 結束 {}
 At once; what is not saved is lost = 立即結束；未儲存的內容會遺失
 “kill” and a name ends a program. = 輸入「kill」和名稱可結束程式。
+Try without Explorer = 試用無檔案總管模式
+Save your work first. Ctrl+Alt+Shift+E brings Explorer back = 請先儲存工作。按 Ctrl+Alt+Shift+E 可恢復檔案總管
+Leiste is then the taskbar and the desktop. Store apps and the Windows settings do not open until Explorer is back. = 期間由 Leiste 擔任工作列和桌面。檔案總管恢復之前，市集應用程式和 Windows 設定無法開啟。
+How long it lasts = 試用時間

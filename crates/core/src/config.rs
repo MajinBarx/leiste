@@ -136,6 +136,8 @@ pub struct General {
     pub updates: bool,
     /// Install them without being asked.
     pub auto_update: bool,
+    /// How long a trial without Explorer lasts.
+    pub alone_minutes: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -306,6 +308,7 @@ impl Default for General {
             welcomed: false,
             updates: true,
             auto_update: true,
+            alone_minutes: 15,
         }
     }
 }
@@ -469,6 +472,7 @@ impl Config {
             self.look.accent.clear();
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
+        self.general.alone_minutes = self.general.alone_minutes.clamp(1, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
     pub fn load(path: &Path) -> Config {
@@ -588,8 +592,8 @@ mod tests {
     }
     #[test]
     fn values_are_clamped() {
-        let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
-        assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
+        let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n[general]\nalone_minutes = 600\n");
+        assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds, c.general.alone_minutes), (0.95, "", 2, 60));
         assert_eq!(c.look.shadow, 1.0);
         assert_eq!(Config::parse("[look]\nshadow = 9.0\n").look.shadow, 1.5);
         assert_eq!(Config::parse("[look]\nshadow = -1.0\n").look.shadow, 0.0);

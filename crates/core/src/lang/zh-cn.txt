@@ -539,3 +539,7 @@ Arrange windows; again puts them back = 排列窗口；再按一次恢复原位
 End {} = 结束 {}
 At once; what is not saved is lost = 立即结束；未保存的内容会丢失
 “kill” and a name ends a program. = 输入“kill”和名称可结束程序。
+Try without Explorer = 试用无资源管理器模式
+Save your work first. Ctrl+Alt+Shift+E brings Explorer back = 请先保存工作。按 Ctrl+Alt+Shift+E 可恢复资源管理器
+Leiste is then the taskbar and the desktop. Store apps and the Windows settings do not open until Explorer is back. = 期间由 Leiste 充当任务栏和桌面。资源管理器恢复之前，应用商店的应用和 Windows 设置无法打开。
+How long it lasts = 试用时长

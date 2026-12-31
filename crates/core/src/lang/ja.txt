@@ -539,3 +539,7 @@ Arrange windows; again puts them back = ウィンドウを整列。もう一度�
 End {} = {} を終了
 At once; what is not saved is lost = すぐに終了します。保存していない内容は失われます
 “kill” and a name ends a program. = 「kill」と名前でプログラムを終了します。
+Try without Explorer = エクスプローラーなしで試す
+Save your work first. Ctrl+Alt+Shift+E brings Explorer back = 先に作業を保存してください。Ctrl+Alt+Shift+E でエクスプローラーに戻ります
+Leiste is then the taskbar and the desktop. Store apps and the Windows settings do not open until Explorer is back. = その間は Leiste がタスク バーとデスクトップになります。ストア アプリと Windows の設定は、エクスプローラーが戻るまで開きません。
+How long it lasts = 試す時間

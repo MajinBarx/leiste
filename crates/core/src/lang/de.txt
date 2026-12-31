@@ -537,3 +537,7 @@ Arrange windows; again puts them back = Fenster anordnen; noch einmal stellt sie
 End {} = {} beenden
 At once; what is not saved is lost = Sofort; nicht Gespeichertes geht verloren
 “kill” and a name ends a program. = „kill“ oder „beende“ und ein Name beendet ein Programm.
+Try without Explorer = Ohne Explorer ausprobieren
+Save your work first. Ctrl+Alt+Shift+E brings Explorer back = Speichere vorher deine Arbeit. Strg+Alt+Umschalt+E bringt den Explorer zurück
+Leiste is then the taskbar and the desktop. Store apps and the Windows settings do not open until Explorer is back. = Leiste ist dann Taskleiste und Desktop. Store-Apps und die Windows-Einstellungen öffnen sich erst wieder, wenn der Explorer zurück ist.
+How long it lasts = Wie lange

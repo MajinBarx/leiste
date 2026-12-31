@@ -248,6 +248,8 @@ pub enum Act {
     ColorPicker,
     Quit,
     RestartExplorer,
+    /// Be the shell instead of Explorer for a while, or bring it back.
+    Alone(bool),
 }
 
 #[derive(Clone, Debug, PartialEq)]

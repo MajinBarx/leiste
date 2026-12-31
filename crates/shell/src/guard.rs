@@ -35,6 +35,10 @@ pub fn minutes(arg: &str) -> u32 {
 fn ready(pid: u32) -> HSTRING {
     HSTRING::from(format!("Local\\LeisteAlone-{pid}"))
 }
+/// Start a copy that takes the place of this one and of Explorer.
+pub fn try_alone(minutes: u32) -> std::io::Result<()> {
+    Command::new(std::env::current_exe()?).args(["--alone", &minutes.to_string()]).spawn().map(drop)
+}
 /// Start the guard for a time without Explorer, and wait until it is on duty. `false` if it is not.
 pub fn start_alone(minutes: u32) -> bool {
     unsafe {

@@ -415,7 +415,15 @@ impl App {
             }
             Act::Quit => self.quit(),
             // The way back for those who do not know the keys.
-            Act::RestartExplorer if smooth_platform::alone::on() => self.quit(),
+            Act::RestartExplorer | Act::Alone(false) if smooth_platform::alone::on() => self.quit(),
+            Act::Alone(false) => {}
+            // The new copy asks this one to end, and the guard starts the usual one afterwards.
+            Act::Alone(true) => {
+                self.close(false);
+                if let Err(e) = crate::guard::try_alone(self.st.cfg.general.alone_minutes) {
+                    self.say(tr("That did not work"), &e.to_string());
+                }
+            }
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
                 pids.dedup();

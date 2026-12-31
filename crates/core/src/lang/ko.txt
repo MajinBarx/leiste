@@ -538,3 +538,7 @@ Arrange windows; again puts them back = 창 정렬, 다시 누르면 되돌리�
 End {} = {} 끝내기
 At once; what is not saved is lost = 즉시 종료되며 저장하지 않은 내용은 사라집니다
 “kill” and a name ends a program. = “kill”과 이름을 입력하면 프로그램을 끝냅니다.
+Try without Explorer = 탐색기 없이 사용해 보기
+Save your work first. Ctrl+Alt+Shift+E brings Explorer back = 먼저 작업을 저장하세요. Ctrl+Alt+Shift+E를 누르면 탐색기가 돌아옵니다
+Leiste is then the taskbar and the desktop. Store apps and the Windows settings do not open until Explorer is back. = 그동안 Leiste가 작업 표시줄과 바탕 화면이 됩니다. 스토어 앱과 Windows 설정은 탐색기가 돌아올 때까지 열리지 않습니다.
+How long it lasts = 사용 시간

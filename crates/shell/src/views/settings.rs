@@ -208,6 +208,19 @@ fn rows(l: &mut List, p: Page) {
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
+            l.section(tr("Without Explorer"));
+            let alone = smooth_platform::alone::on();
+            let how = if alone { tr("Ctrl+Alt+Shift+E brings it back") } else { tr("Save your work first. Ctrl+Alt+Shift+E brings Explorer back") };
+            l.switch(tr("Try without Explorer"), how, alone, Act::Alone(!alone));
+            if !alone {
+                let times = [5, 15, 30, 60].map(|m| {
+                    // `1h`, not `1h 0m`.
+                    let label = smooth_core::i18n::exact(m as i64 * 60).split(' ').next().unwrap_or_default().to_string();
+                    (label, cfg.general.alone_minutes == m, Act::Set(Rc::new(move |c: &mut Config| c.general.alone_minutes = m)))
+                });
+                l.choose(tr("How long it lasts"), "", &times);
+            }
+            l.note(tr("Leiste is then the taskbar and the desktop. Store apps and the Windows settings do not open until Explorer is back."));
         }
         Page::Look => {
             l.section(tr("Glass"));

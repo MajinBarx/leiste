@@ -179,7 +179,7 @@ copies Explorer's updated rectangle back, so in-process, elevated, and third-par
 
 ## Without Explorer
 
-`leiste --alone 15` is a trial of being the whole shell (`platform/alone.rs`). Nothing is registered: signing in always starts Explorer.
+`leiste --alone 15`, or the switch on the first page of the settings, is a trial of being the whole shell (`platform/alone.rs`). Nothing is registered: signing in always starts Explorer.
 
 1. A guard of its own kind starts first (`guard::watch_alone`). It holds Ctrl+Alt+Shift+E and the clock, so both work even if the main process hangs.
    Without its answer nothing else happens.
@@ -189,7 +189,7 @@ copies Explorer's updated rectangle back, so in-process, elevated, and third-par
 5. At the end the main process just ends. Windows notices that the owner of the shell window is gone and starts Explorer; the guard waits for that,
    and does it if nothing happens. If both die, the next start or `--restore` finds the file.
 
-Not there yet: app bars of other programs, Win+Left and Win+Right, icons on the desktop, starting programs at sign-in.
+Not there yet: app bars of other programs, Win+Left and Win+Right, starting programs at sign-in.
 
 The icons lie in a see-through window over the wallpaper, so programs with moving wallpapers can put theirs in between. They are on the main screen, in columns up to the bar. Glass lies only under the one pointed at
 or chosen. Their menu is the one of Windows. Several can be

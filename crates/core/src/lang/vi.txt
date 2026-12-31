@@ -540,3 +540,7 @@ Arrange windows; again puts them back = Sắp xếp cửa sổ; lần nữa đ�
 End {} = Kết thúc {}
 At once; what is not saved is lost = Ngay lập tức; những gì chưa lưu sẽ mất
 “kill” and a name ends a program. = “kill” và một tên sẽ kết thúc chương trình.
+Try without Explorer = Dùng thử khi không có Explorer
+Save your work first. Ctrl+Alt+Shift+E brings Explorer back = Hãy lưu công việc trước. Ctrl+Alt+Shift+E để đưa Explorer trở lại
+Leiste is then the taskbar and the desktop. Store apps and the Windows settings do not open until Explorer is back. = Khi đó Leiste là thanh tác vụ và màn hình nền. Ứng dụng Store và cài đặt Windows sẽ không mở cho đến khi Explorer trở lại.
+How long it lasts = Trong bao lâu

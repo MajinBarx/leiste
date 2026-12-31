@@ -539,3 +539,7 @@ Arrange windows; again puts them back = Pencereleri düzenle; tekrar basınca ge
 End {} = {} uygulamasını sonlandır
 At once; what is not saved is lost = Hemen; kaydedilmeyenler kaybolur
 “kill” and a name ends a program. = “kill” ve bir ad, programı sonlandırır.
+Try without Explorer = Explorer olmadan dene
+Save your work first. Ctrl+Alt+Shift+E brings Explorer back = Önce çalışmanızı kaydedin. Ctrl+Alt+Shift+E Explorer’ı geri getirir
+Leiste is then the taskbar and the desktop. Store apps and the Windows settings do not open until Explorer is back. = Bu sürede görev çubuğu ve masaüstü Leiste olur. Store uygulamaları ve Windows ayarları Explorer geri gelene kadar açılmaz.
+How long it lasts = Ne kadar süreyle
