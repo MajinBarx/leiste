@@ -268,9 +268,15 @@ pub fn menu_message(m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
     unsafe { menu.HandleMenuMsg2(m, w, l, Some(&mut r)) }.ok().map(|()| r)
 }
 fn menu_of(h: HWND, paths: &[String]) -> Result<IContextMenu> {
+    if paths.is_empty() {
+        return unsafe { SHGetDesktopFolder()?.CreateViewObject(h) };
+    }
+    object(h, paths)
+}
+/// What Windows has for these files: a menu, something to drag, or somewhere to drop.
+pub fn object<T: Interface>(h: HWND, paths: &[String]) -> Result<T> {
     unsafe {
         match paths {
-            [] => SHGetDesktopFolder()?.CreateViewObject(h),
             [p] => apps::item(p)?.BindToHandler(None, &BHID_SFUIObject),
             _ => {
                 // They may come from two folders, that of this user and that of all, and only the desktop itself knows both.
@@ -286,11 +292,37 @@ fn menu_of(h: HWND, paths: &[String]) -> Result<IContextMenu> {
                     same.then_some(()).ok_or(Error::from(E_FAIL))
                 };
                 let all = paths.iter().try_for_each(&mut find);
-                let menu = all.and_then(|()| desktop.GetUIObjectOf(h, &ids, None));
+                let out = all.and_then(|()| desktop.GetUIObjectOf(h, &ids, None));
                 ids.iter().for_each(|p| CoTaskMemFree(Some(*p as _)));
-                menu
+                out
             }
         }
+    }
+}
+/// Into the bin, or away for good, with the questions Windows has about that.
+pub fn delete(h: HWND, paths: &[String], for_good: bool) -> Result<()> {
+    const SHIFT_DOWN: u32 = 0x1000_0000;
+    // Without this the bin itself would vanish from the desktop.
+    let paths: Vec<String> = paths.iter().filter(|p| *p != BIN).cloned().collect();
+    if paths.is_empty() {
+        return Ok(());
+    }
+    unsafe {
+        let menu = menu_of(h, &paths)?;
+        let list = CreatePopupMenu()?;
+        // It only knows its commands once it has been filled.
+        let r = menu.QueryContextMenu(list, 0, 1, 0x7fff, if for_good { CMF_EXTENDEDVERBS } else { CMF_NORMAL }).ok().and_then(|()| {
+            menu.InvokeCommand(&CMINVOKECOMMANDINFO {
+                cbSize: size_of::<CMINVOKECOMMANDINFO>() as u32,
+                fMask: if for_good { SHIFT_DOWN } else { 0 },
+                hwnd: h,
+                lpVerb: s!("delete"),
+                nShow: SW_SHOWNORMAL.0,
+                ..Default::default()
+            })
+        });
+        let _ = DestroyMenu(list);
+        r
     }
 }
 /// The menu Windows has for these files, or for the desktop itself. `true` if somebody wants to rename: that is up to us.

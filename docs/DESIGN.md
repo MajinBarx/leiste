@@ -194,7 +194,8 @@ Not there yet: app bars of other programs, Win+Left and Win+Right, icons on the 
 The icons lie in a see-through window over the wallpaper, so programs with moving wallpapers can put theirs in between. They are on the main screen, in columns up to the bar. Glass lies only under the one pointed at
 or chosen. Their menu is the one of Windows. Several can be
 chosen with Ctrl, Shift or a frame, and dragged to another place. Once somebody has done that, all places are kept in `desk.json`.
-Dragging only moves them about the desktop: nothing can be dropped into a folder, a program or onto the desktop yet.
+Dropped on a folder, the bin or a program, or outside of the desktop, Windows does with them what it always does, and files from
+elsewhere can be dropped here. What is new goes to the first free place, not to where it was dropped.
 
 ## Hiding
 

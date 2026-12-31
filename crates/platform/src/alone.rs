@@ -6,7 +6,7 @@ use crate::desk::{self, Look};
 use crate::image::Pixels;
 use crate::taskbar::explorer_bars;
 use crate::util::{data_dir, hwnd, monitors, Monitor};
-use crate::{rename, wallpaper, wins};
+use crate::{drag, rename, wallpaper, wins};
 use smooth_core::store;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -238,6 +238,9 @@ impl Scene {
     fn hit(&self, at: (i32, i32)) -> Option<usize> {
         (0..self.places.len()).find(|i| unsafe { PtInRect(&self.rect(*i), POINT { x: at.0, y: at.1 }) }.as_bool())
     }
+    fn dragged(&self) -> bool {
+        self.press.as_ref().is_some_and(|p| p.moving && p.on.is_some())
+    }
     /// The frame drawn around icons.
     fn frame(&self) -> Option<RECT> {
         let p = self.press.as_ref().filter(|p| p.moving && p.on.is_none())?;
@@ -303,14 +306,14 @@ impl Scene {
         }
         false
     }
-    /// What can be seen, and where.
-    fn seen(&self) -> Vec<(RECT, Look)> {
+    /// What can be seen, and where. The last one is whether it is being dragged, and pale.
+    fn seen(&self) -> Vec<(RECT, Look, bool)> {
         let look = |i: usize| match i {
             _ if self.chosen.contains(&i) => Look::Chosen,
             _ if self.hover == Some(i) => Look::Hover,
             _ => Look::Rest,
         };
-        (0..self.places.len()).map(|i| (self.rect(i), look(i))).collect()
+        (0..self.places.len()).map(|i| (self.rect(i), look(i), self.dragged() && self.chosen.contains(&i))).collect()
     }
     /// Draw everything, or only what lies in here, and hand it to Windows.
     fn show(&mut self, h: HWND, only: Option<RECT>) {
@@ -338,11 +341,13 @@ impl Scene {
             }
         };
         // What is chosen may be dragged over the others.
-        for (i, (r, look)) in seen.iter().enumerate().filter(|s| s.1 .1 != Look::Chosen).chain(seen.iter().enumerate().filter(|s| s.1 .1 == Look::Chosen)) {
+        for (i, (r, look, pale)) in seen.iter().enumerate().filter(|s| s.1 .1 != Look::Chosen).chain(seen.iter().enumerate().filter(|s| s.1 .1 == Look::Chosen)) {
             if unsafe { IntersectRect(&mut RECT::default(), r, &part) }.as_bool() {
                 let p = desk::draw(&self.icons[i], *look, self.scale);
                 let (points, w) = (p.bgra.as_chunks::<4>().0, p.w as usize);
-                put(r, &|x, y| points[y as usize * w + x as usize]);
+                // What lies below can be seen through what is dragged.
+                let part = if *pale { 7 } else { 10 };
+                put(r, &|x, y| points[y as usize * w + x as usize].map(|c| (c as u32 * part / 10) as u8));
             }
         }
         if let Some(r) = frame {
@@ -462,9 +467,39 @@ fn show(h: HWND) {
 fn chosen() -> Vec<desk::Item> {
     SCENE.with_borrow(|s| s.iter().flat_map(|s| s.chosen.iter().filter_map(|i| s.icons.get(*i).cloned())).collect())
 }
+fn paths() -> Vec<String> {
+    chosen().into_iter().map(|i| i.path).collect()
+}
 fn save(places: &HashMap<String, desk::Place>) {
     let _ = store::save(&places_file(), places);
 }
+/// The icons stay where they were dragged.
+pub(crate) fn drop_icons(h: HWND) {
+    if change(h, Scene::up) {
+        SCENE.with_borrow(|s| s.iter().for_each(|s| save(&s.saved)));
+    }
+}
+/// Something is dragged over the desktop. Which icon lies under it?
+pub(crate) fn drag_over(h: HWND, at: (i32, i32)) -> Option<(usize, String)> {
+    let own = drag::own();
+    if own {
+        change(h, |s| s.moved(at));
+    }
+    SCENE.with_borrow(|s| {
+        let s = s.as_ref()?;
+        let i = (0..s.places.len()).find(|i| !(own && s.chosen.contains(i)) && unsafe { PtInRect(&s.rect(*i), POINT { x: at.0, y: at.1 }) }.as_bool())?;
+        Some((i, s.icons[i].path.clone()))
+    })
+}
+/// This icon would take it.
+pub(crate) fn mark(h: HWND, i: Option<usize>) {
+    change(h, |s| s.hover = i);
+}
+/// It has left the desktop: our own icons lie where they were.
+pub(crate) fn drag_away(h: HWND) {
+    change(h, |s| s.press.iter_mut().for_each(|p| p.to = p.from));
+}
+
 /// Let somebody type a new name where the old one stands.
 fn ask_name(h: HWND) {
     let Some((path, r, scale)) = SCENE.with_borrow(|s| {
@@ -569,7 +604,14 @@ unsafe extern "system" fn icons(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESUL
                 SendMessageW(h, CHANGED, None, None);
             }
             WM_MOUSEMOVE => {
-                change(h, |s| s.moved(point(l)));
+                let dragged = change(h, |s| {
+                    s.moved(point(l));
+                    s.dragged()
+                });
+                // From here on Windows has the mouse. Without the button, or if it does not want to, they are only moved about.
+                if dragged && !drag::own() && GetKeyState(VK_LBUTTON.0 as i32) < 0 && drag::start(h, &paths()).is_ok() {
+                    change(h, |s| s.press = None);
+                }
                 let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 });
             }
             WM_MOUSELEAVE => change(h, |s| s.hover = None),
@@ -582,19 +624,16 @@ unsafe extern "system" fn icons(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESUL
                 change(h, |s| s.down(point(l), m == WM_LBUTTONDOWN, w.0 & CTRL != 0, w.0 & SHIFT != 0));
             }
             WM_LBUTTONUP => {
-                if change(h, Scene::up) {
-                    SCENE.with_borrow(|s| s.iter().for_each(|s| save(&s.saved)));
-                }
+                drop_icons(h);
                 let _ = ReleaseCapture();
             }
             // Something else has taken the mouse: nothing was dragged.
-            WM_CAPTURECHANGED => change(h, |s| s.press = None),
+            WM_CAPTURECHANGED if !drag::own() => change(h, |s| s.press = None),
             WM_LBUTTONDBLCLK => chosen().iter().for_each(desk::open),
             WM_RBUTTONUP => {
                 let mut p = POINT { x: point(l).0, y: point(l).1 };
                 let _ = ClientToScreen(h, &mut p);
-                let paths: Vec<String> = chosen().into_iter().map(|i| i.path).collect();
-                if desk::menu(h, &paths, p.x, p.y).unwrap_or(false) {
+                if desk::menu(h, &paths(), p.x, p.y).unwrap_or(false) {
                     ask_name(h);
                 }
             }
@@ -607,6 +646,9 @@ unsafe extern "system" fn icons(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESUL
                     }
                 }),
                 VK_F2 => ask_name(h),
+                VK_DELETE => {
+                    let _ = desk::delete(h, &paths(), crate::util::pressed(VK_SHIFT));
+                }
                 VK_A if crate::util::pressed(VK_CONTROL) => change(h, |s| s.chosen = (0..s.places.len()).collect()),
                 _ => {}
             },
@@ -623,6 +665,7 @@ fn add_view(h: HWND, hi: HINSTANCE, size: (i32, i32)) -> Option<HWND> {
         RegisterClassW(&wc);
         let v = CreateWindowExW(WS_EX_LAYERED, VIEW, None, WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 0, 0, size.0, size.1, Some(h), None, Some(hi), None).ok()?;
         show(v);
+        drag::accept(v);
         SetTimer(Some(h), 1, 1000, None);
         Some(v)
     }
@@ -683,6 +726,23 @@ fn set_shell_window(h: HWND) -> bool {
     }
 }
 
+/// Icons for these files, and where the middle of each lies.
+#[cfg(test)]
+pub(crate) fn test_icons(paths: &[&str]) -> Vec<(i32, i32)> {
+    let s = tests::test_scene(paths, (400, 400));
+    let at = (0..paths.len()).map(|i| (s.rect(i).left + 46, s.rect(i).top + 52)).collect();
+    SCENE.set(Some(s));
+    at
+}
+#[cfg(test)]
+pub(crate) fn test_press(h: HWND, at: (i32, i32)) {
+    change(h, |s| s.down(at, true, false, false));
+}
+/// What is marked, and how far the icons have been dragged.
+#[cfg(test)]
+pub(crate) fn test_state() -> (Option<usize>, (i32, i32)) {
+    SCENE.with_borrow(|s| s.as_ref().map(|s| (s.hover, s.press.as_ref().map_or((0, 0), |p| (p.to.0 - p.from.0, p.to.1 - p.from.1))))).unwrap()
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -725,7 +785,7 @@ mod tests {
         .join()
         .unwrap();
     }
-    fn test_scene(names: &[&str], size: (i32, i32)) -> Scene {
+    pub(super) fn test_scene(names: &[&str], size: (i32, i32)) -> Scene {
         let icons: Vec<_> = names.iter().map(|n| desk::Item::plain(n)).collect();
         let grid = desk::Grid::new(&RECT { left: 0, top: 0, right: size.0, bottom: size.1 }, 1.0);
         let places = grid.fill(&vec![None; icons.len()]);
@@ -745,7 +805,11 @@ mod tests {
         assert_eq!(s.rect(1).left, 12, "a click may tremble");
         s.moved((from.0 + 190, from.1));
         assert_eq!((s.rect(0).left, s.rect(1).left, s.rect(2).left), (202, 202, 12));
+        // Dropped right on a place, only the paleness goes.
+        s.moved((from.0 + 184, from.1));
+        let pale = s.seen();
         assert!(s.up());
+        assert!(pale[0] != s.seen()[0] && pale[0].0 == s.rect(0));
         assert_eq!(s.places, [(2, 0), (2, 1), (0, 2)]);
         assert_eq!((s.chosen.len(), s.saved["c"]), (2, (0, 2)));
         // A click on one of them chooses only that.
