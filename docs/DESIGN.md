@@ -191,6 +191,9 @@ copies Explorer's updated rectangle back, so in-process, elevated, and third-par
 
 Not there yet: app bars of other programs, Win+Left and Win+Right, icons on the desktop, starting programs at sign-in.
 
+The icons lie in a see-through window over the wallpaper, so programs with moving wallpapers can put theirs in between. They are on the main screen, in columns up to the bar. Glass lies only under the one pointed at
+or chosen. Their menu is the one of Windows. They cannot be dragged, renamed or chosen several at once yet.
+
 ## Hiding
 
 What a screen shows of the bar is one of four things (`Side` in `shell/overlay.rs`): all of it, only the pill, only a panel in the middle

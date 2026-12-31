@@ -212,7 +212,7 @@ pub fn steam() -> Vec<App> {
     out
 }
 
-fn item(id: &str) -> Result<IShellItem> {
+pub(crate) fn item(id: &str) -> Result<IShellItem> {
     unsafe {
         let direct = id.contains(":\\") || id.starts_with("\\\\") || id.starts_with("::");
         let p = if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") };
@@ -493,6 +493,13 @@ fn wait_loop(mut sources: Vec<Source>, stop: Option<HANDLE>, post: Post<()>) {
     }
 }
 
+/// Reports whenever something is put in one of these folders or taken out.
+pub fn watch_dirs(dirs: Vec<PathBuf>, post: Post<()>) {
+    crate::util::thread("folders-watch", move || {
+        let sources: Vec<_> = dirs.iter().filter_map(|d| Source::dir(d, false)).collect();
+        wait_loop(sources, None, post);
+    });
+}
 /// Reports whenever apps are installed or removed; sleeps in between.
 pub fn watch(post: Post<()>) {
     crate::util::thread("apps-watch", move || {

@@ -25,7 +25,7 @@ pub enum To {
 }
 
 /// The shell wants a thread like this for menus and lists.
-fn apart(f: impl FnOnce() + Send + 'static) {
+pub(crate) fn apart(f: impl FnOnce() + Send + 'static) {
     std::thread::spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         f();

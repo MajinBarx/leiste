@@ -24,7 +24,7 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
         return image::load(p, crate::jobs::BIG).ok().or_else(|| apps::preview(p, 256));
     }
     if key == FOLDER {
-        return image::decode(include_bytes!("../res/folder.png"), 128).ok();
+        return image::decode(smooth_platform::desk::FOLDER, 128).ok();
     }
     if let Some(p) = key.strip_prefix("wall:") {
         return image::load(p, 280).ok();
