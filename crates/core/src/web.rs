@@ -288,7 +288,7 @@ pub struct Report {
 pub fn progress<'a>(loads: impl Iterator<Item = &'a Load>) -> Option<(usize, f32)> {
     let going: Vec<&Load> = loads.filter(|l| l.stage == Stage::Going).collect();
     let all: f32 = going.iter().map(|l| l.part()).sum();
-    (!going.is_empty()).then(|| (going.len(), all / going.len() as f32))
+    (!going.is_empty()).then_some((going.len(), all / going.len() as f32))
 }
 /// Sent to the window of a browser as the first number of `ANSWER`, with the number of the download or question.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
