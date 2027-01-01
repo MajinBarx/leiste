@@ -12,6 +12,12 @@ pub struct InUse {
     /// Program paths or app ids.
     pub microphone: Vec<String>,
     pub camera: Vec<String>,
+    /// Who can be muted, and whether they are. Without a name nobody listens, but the microphone is still off.
+    pub talk: Option<(String, bool)>,
+}
+/// Windows' own parts are not worth an alert.
+pub(crate) fn of_windows(path: &str) -> bool {
+    path.to_lowercase().contains("\\windows\\system32\\")
 }
 const STORE: &str = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore";
 
@@ -71,11 +77,11 @@ pub fn watch(post: Post<InUse>) {
             if written && RegNotifyChangeKeyValue(k, true, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET, Some(e), true).is_err() {
                 return;
             }
-            let mut now = InUse { microphone: ears.as_mut().map(|e| e.recording()).unwrap_or_default(), camera: using("webcam") };
-            // Windows' own parts are not worth an alert.
-            for v in [&mut now.microphone, &mut now.camera] {
-                v.retain(|p| !p.to_lowercase().contains("\\windows\\system32\\"));
-            }
+            let inputs = ears.as_mut().map(|e| e.recording()).unwrap_or_default();
+            let mut now = InUse { talk: crate::audio::listener(&inputs), microphone: inputs.into_iter().flat_map(|i| i.by).collect(), camera: using("webcam") };
+            now.microphone.sort();
+            now.microphone.dedup();
+            now.camera.retain(|p| !of_windows(p));
             if now != last {
                 last = now.clone();
                 post(now);

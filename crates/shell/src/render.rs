@@ -39,6 +39,14 @@ pub fn run(args: &[String]) -> Result<()> {
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
         let name = args.first().map_or("bar", |s| s.as_str());
+        let dress = |st: &mut State| {
+            st.notes[0].face = val("face").map(|f| smooth_core::toast::Face { path: f.into(), round: true });
+            if let Some(p) = val("cover").and_then(|p| os::image::load(p, 640).ok()) {
+                let tint = smooth_core::color::accent(&p.rgba());
+                st.cover = Some((Arc::new(p.clone()), Bitmap::new(p.w, p.h, p.bgra), tint));
+            }
+        };
+        dress(&mut st);
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
             let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && smooth_core::i18n::find(a).is_none() && !a.contains('=')).collect();
@@ -49,11 +57,7 @@ pub fn run(args: &[String]) -> Result<()> {
             icons.insert(format!("{}{}", crate::icons::FACE, val("face").unwrap_or("")), picture("face"));
             let staged = || {
                 let mut st = demo(!has("light"), None, val("accent").and_then(Color::parse));
-                st.notes[0].face = val("face").map(|f| smooth_core::toast::Face { path: f.into(), round: true });
-                if let Some(p) = val("cover").and_then(|p| os::image::load(p, 640).ok()) {
-                    let tint = smooth_core::color::accent(&p.rgba());
-                    st.cover = Some((Arc::new(p.clone()), Bitmap::new(p.w, p.h, p.bgra), tint));
-                }
+                dress(&mut st);
                 st
             };
             return layers(&gfx, staged, icons, &dir, &names, scale);
@@ -61,6 +65,7 @@ pub fn run(args: &[String]) -> Result<()> {
         let picture = match name {
             "snip" | "snip-window" => Some(crate::snip::sample(name == "snip", crate::snip::Want::Picture, st.accent, scale)?),
             "snip-video" => Some(crate::snip::sample(false, crate::snip::Want::Video, st.accent, scale)?),
+            "files" => Some(crate::files::sample(&gfx, args, scale)?),
             "draw" | "draw-result" => Some(crate::draw::sample(name == "draw-result", st.accent, scale)?),
             _ => None,
         };
@@ -71,6 +76,12 @@ pub fn run(args: &[String]) -> Result<()> {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
         };
+        // The bar in black, or the notch of glass.
+        (st.cfg.bar.black, st.cfg.bar.notch_glass) = (has("black"), has("glass"));
+        st.recolour(!has("light"), st.pal.accent);
+        if list.first().is_some_and(|w| crate::overlay::in_notch(&st, w)) {
+            st.pal = st.notch_pal();
+        }
         let out = args.get(1).cloned().unwrap_or("out.png".into());
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
@@ -78,7 +89,7 @@ pub fn run(args: &[String]) -> Result<()> {
             let (w, h, px) = paint(&gfx, &st, &list, scale)?;
             let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
             for k in wanted {
-                let i = crate::icons::load(&k, None).map(|p| Bitmap::new(p.w, p.h, p.bgra));
+                let i = crate::icons::local(&k).map(|p| Bitmap::new(p.w, p.h, p.bgra));
                 st.icons.borrow_mut().insert(k, i);
             }
             os::image::save_png(std::path::Path::new(&out), &Pixels { w, h, bgra: px })?;
@@ -90,8 +101,44 @@ pub fn run(args: &[String]) -> Result<()> {
     }
 }
 
+fn example_room(people: usize) -> crate::call::Voice {
+    let who = |(i, n): (usize, &&str)| smooth_core::discord::Person {
+        id: format!("{i}0000"),
+        name: n.to_string(),
+        talking: i == 2,
+        muted: i == 3,
+        volume: if i == 1 { 140 } else { 100 },
+        ..Default::default()
+    };
+    let people = ["mia", "yuki", "leo", "sam", "nils", "ada", "tom", "eva", "kim"][..people].iter().enumerate().map(who).collect();
+    crate::call::Voice::In { room: Some(smooth_core::discord::Room { id: "1".into(), name: "Lobby".into(), people }), muted: false, deaf: false, me: "00000".into() }
+}
+fn example_call() -> (String, Instant) {
+    (r"C:\Discord\Discord.exe".into(), Instant::now() - Duration::from_secs(754))
+}
 fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
+    if name == "minimized" {
+        st.minimized = Some(Page::General);
+        return Some(vec![What::Island(Island::Apps)]);
+    }
+    if let Some(name) = name.strip_prefix("notch-") {
+        st.cfg.bar.notch = true;
+        st.cfg.bar.folder = true;
+        if matches!(name, "room" | "person" | "crowd") {
+            st.person = (name == "person").then(|| "10000".into());
+            (st.tab, st.call, st.voice) = (Tab::Call, Some(example_call()), example_room(if name == "crowd" { 9 } else { 4 }));
+            return Some(vec![What::Home]);
+        }
+        let tabs = [Tab::Media, Tab::Sound, Tab::Timer, Tab::Todo, Tab::Stash, Tab::Notes, Tab::Day, Tab::Folder, Tab::Apps, Tab::Loads, Tab::Call];
+        if let Some(t) = tabs.into_iter().find(|t| format!("{t:?}").to_lowercase() == name) {
+            st.tab = t;
+            st.in_use.talk = Some((String::new(), t == Tab::Sound));
+            st.call = (t == Tab::Call).then(example_call);
+            return Some(vec![What::Home]);
+        }
+        return pick(st, name);
+    }
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
@@ -120,6 +167,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Start
         }
         "code" => What::Code,
+        "tasks" | "tasks-search" => {
+            st.task = Some(st.top[if name == "tasks" { 2 } else { 0 }].exe.clone());
+            st.wins[0].exe = st.top[2].exe.clone();
+            if name == "tasks-search" {
+                st.drafts.insert(Field::Tasks, TextBox::new("e"));
+            }
+            st.field = Some(Field::Tasks);
+            What::Tasks
+        }
         "update" | "updating" | "updated" | "stuck" => {
             st.update = new_version(name != "updated");
             match name {
@@ -241,21 +297,31 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "welcome1" => What::Welcome(1),
         "welcome2" => What::Welcome(2),
         _ => match name.split_once('-') {
-            Some(("settings", p)) => What::Settings(page(p)?),
+            Some(("settings", p)) => {
+                st.sign_in = Some(false);
+                What::Settings(page(p)?)
+            }
             Some(("widget", i)) => What::Widget(island(i)?),
             Some(("pill", mode)) => {
-                if mode != "music" {
+                if !matches!(mode, "music" | "mic" | "muted") {
                     st.track = None;
                 }
                 let soon = Instant::now() + Duration::from_secs(60);
                 match mode {
                     "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender }),
                     "code" => {}
+                    "ask" => st.web[0].ask = Some(smooth_core::web::Question { id: 1, host: "meet.example.com".into(), want: smooth_core::web::Want::Camera }),
+                    "loads" => {}
+                    "mic" | "muted" => (st.in_use.talk, st.events) = (Some((String::new(), mode == "muted")), vec![]),
+                    "call" => (st.in_use.talk, st.call, st.events) = (Some((String::new(), false)), Some(example_call()), vec![]),
                     "recording" => st.recording = Some(Instant::now() - Duration::from_secs(83)),
                     "volume" => st.volume_until = Some(soon),
                     "alone" => (st.alone_until, st.track, st.events) = (Some(Instant::now() + Duration::from_secs(12 * 60 - 5)), None, vec![]),
                     "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true }),
                     _ => {}
+                }
+                if mode != "loads" {
+                    st.web[0].loads.retain(|l| l.stage != smooth_core::web::Stage::Going);
                 }
                 if mode != "code" {
                     st.code = None;
@@ -373,7 +439,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                 })?;
                 os::image::save_png(&dir.join(file("")), &Pixels { w, h, bgra })?;
                 for k in st.wanted.borrow_mut().drain() {
-                    icons.entry(k.clone()).or_insert_with(|| crate::icons::load(&k, None).map(|p| Bitmap::new(p.w, p.h, p.bgra)));
+                    icons.entry(k.clone()).or_insert_with(|| crate::icons::local(&k).map(|p| Bitmap::new(p.w, p.h, p.bgra)));
                 }
             }
             let mut sprites = vec![];
@@ -406,7 +472,7 @@ fn new_version(newer: bool) -> Update {
     let item = |t: &str| Note::Item(t.into());
     let notes = vec![
         Note::Head("New".into()),
-        item("Leiste updates itself: the pill tells when there is a new version, one click brings it."),
+        item("Lasur updates itself: the pill tells when there is a new version, one click brings it."),
         item("Windows can be moved to another screen by dragging their preview."),
         Note::Head("Better".into()),
         item("Alt+Tab lays windows out wider than tall."),
@@ -500,8 +566,13 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
                 }
             }
             Some(x) => {
-                let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
-                glass(p, st, r, views::radius(x, r.h));
+                let notch = crate::overlay::in_notch(st, x);
+                let r = rect(40.0, if notch { 0.0 } else { 40.0 }, w - 80.0, h - 80.0);
+                if notch && !st.cfg.bar.notch_glass {
+                    p.fill(rect(r.x, -40.0, r.w, r.h + 40.0), views::radius(x, r.h), Color::BLACK);
+                } else {
+                    glass(p, st, r, views::radius(x, r.h));
+                }
                 view(p, st, ctx, x, r);
             }
         }
@@ -513,6 +584,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
 fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
+    cfg.bar.notch = false;
     cfg.bar.order = vec![Island::Wallpaper, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Disk, Island::ShowDesktop];
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.bar.hidden_apps = vec!["Hidden".into()];
@@ -520,6 +592,13 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let day = Date::new(2026, 5, 14);
     (st.now, st.day) = (day.at(16 * 60 + 29), day);
     st.user = "Ada Nowak".into();
+    let load = |id, path: &str, got, stage| smooth_core::web::Load { id, path: path.into(), got, all: 734_000_000, stage };
+    use smooth_core::web::Stage;
+    st.web = vec![smooth_core::web::Report {
+        window: 1,
+        loads: vec![load(1, r"C:\Downloads\Report.pdf", 734_000_000, Stage::Done), load(2, r"C:\Downloads\bazzite-stable.iso", 312_000_000, Stage::Going)],
+        ..Default::default()
+    }];
     let picture = match wall {
         Some(f) => os::image::load(f, if accent.is_some() { 4096 } else { 480 }).ok(),
         None => None,
@@ -541,7 +620,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         }
         st.wallpaper = Some(Bitmap::new(p.w, p.h, p.bgra));
     }
-    st.pal = palette(dark, st.accent, &st.cfg.look);
+    st.recolour(dark, st.accent);
     let app = |id: &str, name: &str, t: &str| os::apps::App { id: id.into(), name: name.into(), target: t.into(), ..Default::default() };
     st.apps = vec![
         app("Microsoft.Windows.Explorer", "Explorer", ""),
@@ -636,7 +715,15 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.plans = vec![os::power::Plan { id: 1, name: "Balanced".into(), active: true }, os::power::Plan { id: 2, name: "High performance".into(), active: false }];
     const GB: u64 = 1 << 30;
     let disk = |letter, label: &str, free, total, busy| os::stats::Disk { letter, label: label.into(), free: free * GB, total: total * GB, busy };
-    st.stats = os::stats::Stats { cpu: 0.41, mem_used: 27 * GB, mem_total: 32 * GB, disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)], down: 1.4e6, up: 9.2e4 };
+    st.stats = os::stats::Stats {
+        cpu: 0.41,
+        heat: Some(67.6),
+        mem_used: 27 * GB,
+        mem_total: 32 * GB,
+        disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)],
+        down: 1.4e6,
+        up: 9.2e4,
+    };
     st.cpu = (0..60).map(|i| 0.25 + 0.2 * (i as f32 * 0.35).sin().abs() + if i % 13 == 0 { 0.25 } else { 0.0 }).collect();
     st.traffic = (0..60).map(|i| (6e5 + 5e5 * (i as f32 * 0.3).sin(), 1e5 + 8e4 * (i as f32 * 0.5).cos())).collect();
     st.top = [("explorer", 0.12, 900), ("notepad", 0.06, 420), ("regedit", 0.02, 300), ("write", 0.01, 210), ("hh", 0.01, 120), ("splwow64", 0.0, 80)]
@@ -689,6 +776,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     }
     st.recent = vec![("notepad.exe".into(), r"C:\Windows\notepad.exe".into()), ("win.ini".into(), r"C:\Windows\win.ini".into())];
     st.wallpapers = os::wallpaper::choices(12);
+    st.wall_screens = vec![(1, rect(0.0, 0.0, 2560.0, 1440.0)), (2, rect(0.0, -1440.0, 2560.0, 1440.0))];
+    st.wall_for = Some(2);
     st.towns = vec![];
     st
 }

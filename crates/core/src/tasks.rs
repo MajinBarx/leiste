@@ -2,6 +2,8 @@
 
 /// The app that is also the desktop.
 pub const EXPLORER: &str = "Microsoft.Windows.Explorer";
+/// Our own browser. Windows does not know this name; it is in our list of apps all the same.
+pub const BROWSER: &str = "Lasur.Browser";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Task {

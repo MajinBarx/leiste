@@ -1,4 +1,5 @@
 //! Everything the interface can show, and everything it can ask for.
+use crate::call::{Cmd as CallCmd, Voice};
 use smooth_compose::Bitmap;
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{AppsOn, Config, Island};
@@ -10,6 +11,7 @@ use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::Task;
+use smooth_core::web;
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use std::cell::RefCell;
@@ -29,6 +31,8 @@ pub enum What {
     Code,
     /// What was copied, to choose from.
     Clips,
+    /// What is running, and what it takes.
+    Tasks,
     /// The screenshot that was just taken.
     Shot,
     /// A new version, and what is new in it.
@@ -85,11 +89,12 @@ pub enum Page {
     Alerts,
     Keys,
     Feeds,
+    Discord,
     Privacy,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 10] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Feeds, Page::Discord, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -98,6 +103,17 @@ pub enum Tab {
     Stash,
     Todo,
     Notes,
+    /// The rest only in the notch.
+    Media,
+    Sound,
+    Timer,
+    Day,
+    Folder,
+    Apps,
+    /// Only while the browser has any.
+    Loads,
+    /// Only during a call.
+    Call,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -111,9 +127,12 @@ pub enum Field {
     Calendar,
     Name,
     Font,
+    Discord,
     Filter,
     /// The search in what was copied.
     Clips,
+    /// The search in what is running.
+    Tasks,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -121,6 +140,8 @@ pub enum Slide {
     Volume,
     Brightness(isize),
     App(String),
+    /// Somebody in the call.
+    Person(String),
     Seek,
     Tint,
     Shadow,
@@ -155,9 +176,17 @@ pub enum Snip {
 #[derive(Clone)]
 pub enum Act {
     None,
+    /// A button for the call in Discord.
+    Call(CallCmd),
+    /// Set how loud somebody in the call is, or stop that.
+    Person(Option<String>),
+    /// Show others in the call, from this one on.
+    Faces(usize),
     Open(What),
     Toggle(What),
     Close,
+    /// Put the settings away into the bar.
+    Minimize,
     App(String),
     Windows(String),
     Launch(String),
@@ -178,6 +207,10 @@ pub enum Act {
     EndProcess(u32),
     /// Everything that runs from this file.
     EndProgram(String),
+    /// Choose one of the running programs.
+    Task(String),
+    /// Those that take the most memory first, or those that work the hardest.
+    TaskSort(bool),
     /// Something from the jump list of an app.
     Jump(os::jump::To),
     /// Windows side by side, or back.
@@ -204,6 +237,10 @@ pub enum Act {
     TodoDelete(usize),
     NoteOpen(u32),
     NoteDismiss(u32),
+    /// To the window of a browser, and which question or download it is about.
+    Web(isize, web::Order, u32),
+    /// Let Windows know our browser, and open the page where it is chosen.
+    OfferBrowser,
     NotesClear,
     CopyCode,
     Day(Date),
@@ -222,12 +259,15 @@ pub enum Act {
     Output(String),
     Mixer,
     Mute,
+    Microphone,
     MuteApp(String, bool),
     Mode(os::power::Mode),
     Plan(u128),
     Tray(usize),
     TrayMenu(usize),
     Wallpaper(String),
+    /// Which screen the next one is for; `None` for all.
+    WallpaperFor(Option<isize>),
     ScreenDay(i64),
     Url(String),
     Reveal(String),
@@ -235,6 +275,8 @@ pub enum Act {
     Town(Town),
     Set(Change),
     Autostart(bool),
+    /// Be the shell from the next sign-in on, or no longer.
+    SignIn(bool),
     /// The answer in the setup window: what this program is started with next.
     Setup(&'static str),
     /// Ask for a new version now.
@@ -358,11 +400,14 @@ pub const ALONE_SOON: Duration = Duration::from_secs(120);
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pill {
     Volume,
+    /// A page wants something.
+    Ask,
     Toast,
     Shot,
     Code,
     Recording,
     Timer,
+    Loads,
     Media,
     /// When it starts, and its title.
     Next(i64, String),
@@ -375,6 +420,8 @@ pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
     pub pal: Palette,
+    /// The theme, also while everything is black.
+    pub dark: bool,
     /// Taken from the wallpaper.
     pub accent: Color,
     /// Local time in seconds.
@@ -408,15 +455,29 @@ pub struct State {
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
+    /// The program of a Discord call, and since when it goes.
+    pub call: Option<(String, Instant)>,
+    /// What Discord itself says about it, if the user has set that up.
+    pub voice: Voice,
+    /// Whose volume is being set in the call, and the first of those who are shown.
+    pub person: Option<String>,
+    pub faces: usize,
+    /// The page of the settings that wait in the bar.
+    pub minimized: Option<Page>,
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
     pub traffic: VecDeque<(f32, f32)>,
     pub top: Vec<os::stats::Process>,
+    /// The program chosen in the list of those running, and the order of that list.
+    pub task: Option<String>,
+    pub by_memory: bool,
 
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
     pub toast: Option<Toast>,
+    /// What each window of our browser said last.
+    pub web: Vec<web::Report>,
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
@@ -432,6 +493,9 @@ pub struct State {
     pub update: Update,
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
+    /// The screens a wallpaper can be chosen for, the main one first, and which one it is; `None` for all.
+    pub wall_screens: Vec<(isize, smooth_core::Rect)>,
+    pub wall_for: Option<isize>,
     pub recent: Vec<(String, String)>,
     /// The jump list of the app whose menu was open last.
     pub jumps: (String, Vec<os::jump::Jump>),
@@ -460,6 +524,10 @@ pub struct State {
     /// The main one of the screens with a bar.
     pub main: isize,
     pub autostart: bool,
+    /// Whether Lasur is the shell from the next sign-in on. `None`: it is not installed.
+    pub sign_in: Option<bool>,
+    /// Whether it is the shell since signing in, not just for a while.
+    pub session: bool,
 }
 
 /// The colours with what the user set about the glass.
@@ -469,6 +537,14 @@ pub fn palette(dark: bool, accent: Color, l: &smooth_core::config::Look) -> Pale
     p.gloss.a = l.gloss * 0.34;
     p
 }
+/// Those of the glass, or white on black under any theme.
+pub fn colours(black: bool, dark: bool, accent: Color, l: &smooth_core::config::Look) -> Palette {
+    if !black {
+        return palette(dark, accent, l);
+    }
+    let none = Color::BLACK.alpha(0.0);
+    Palette { tint: (Color::BLACK, Color::BLACK), solid: Color::BLACK, rim: none, gloss: none, ..palette(true, accent, l) }
+}
 
 impl State {
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
@@ -476,6 +552,7 @@ impl State {
         let now = os::util::local_now();
         State {
             pal: palette(true, accent, &cfg.look),
+            dark: true,
             cfg,
             look,
             accent,
@@ -505,6 +582,11 @@ impl State {
             mode: None,
             plans: vec![],
             in_use: Default::default(),
+            call: None,
+            voice: Voice::Off,
+            person: None,
+            faces: 0,
+            minimized: None,
             stats: Default::default(),
             cpu: Default::default(),
             traffic: Default::default(),
@@ -512,6 +594,7 @@ impl State {
             notes: vec![],
             notes_denied: false,
             toast: None,
+            web: vec![],
             code: None,
             shot: None,
             volume_until: None,
@@ -526,6 +609,10 @@ impl State {
             update: Update::default(),
             wallpaper: None,
             wallpapers: vec![],
+            wall_screens: vec![],
+            wall_for: None,
+            task: None,
+            by_memory: true,
             recent: vec![],
             timer: None,
             alone_until: None,
@@ -546,6 +633,8 @@ impl State {
             monitor: 0,
             main: 0,
             autostart: false,
+            sign_in: None,
+            session: false,
         }
     }
     pub fn today(&self) -> Date {
@@ -623,12 +712,46 @@ impl State {
             own
         }
     }
+    /// The tab the notch opens with: what it is showing, or else the last one.
+    pub fn notch_tab(&self) -> Tab {
+        match self.pill() {
+            _ if self.call.is_some() => Tab::Call,
+            Pill::Media => Tab::Media,
+            Pill::Timer => Tab::Timer,
+            Pill::Loads => Tab::Loads,
+            Pill::Next(..) => Tab::Day,
+            _ => self.tab,
+        }
+    }
+    /// Who uses the microphone has changed.
+    pub fn listening(&mut self, v: os::privacy::InUse) {
+        self.in_use = v;
+        self.calls();
+    }
+    /// Discord knows best whether there is a call. If it does not tell, its use of the microphone does.
+    // shortcut: it opens that for a test too, and then both look the same.
+    pub fn calls(&mut self) {
+        let discord = |p: &&String| matches!(os::util::file_stem(p).to_lowercase().as_str(), "discord" | "discordptb" | "discordcanary");
+        let exe = self.in_use.microphone.iter().find(discord).cloned();
+        let on = if let Voice::In { room, .. } = &self.voice { room.is_some() } else { exe.is_some() };
+        let app = || self.apps.iter().find(|a| a.name == "Discord").map_or("Discord".into(), |a| a.id.clone());
+        self.call = on.then(|| (exe.unwrap_or_else(app), self.call.as_ref().map_or_else(Instant::now, |c| c.1)));
+    }
+    pub fn recolour(&mut self, dark: bool, accent: Color) {
+        self.dark = dark;
+        self.pal = colours(self.cfg.bar.black, dark, accent, &self.cfg.look);
+    }
+    pub fn notch_pal(&self) -> Palette {
+        colours(!self.cfg.bar.notch_glass, self.dark, self.pal.accent, &self.cfg.look)
+    }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
+        } else if self.question().is_some() {
+            Pill::Ask
         } else if shot.is_some() && shot > toast {
             // Of these two whichever came last.
             Pill::Shot
@@ -642,6 +765,8 @@ impl State {
             Pill::Alone
         } else if self.timer.is_some() {
             Pill::Timer
+        } else if web::progress(self.loads().map(|l| l.1)).is_some() {
+            Pill::Loads
         } else if self.track.as_ref().is_some_and(|t| t.playing) {
             Pill::Media
         } else if let Some((start, title)) = self.next_event() {
@@ -653,6 +778,14 @@ impl State {
         } else {
             Pill::Idle
         }
+    }
+    /// The first question of a page, and the window to answer.
+    pub fn question(&self) -> Option<(isize, &web::Question)> {
+        self.web.iter().find_map(|r| Some((r.window, r.ask.as_ref()?)))
+    }
+    /// The downloads of all windows, the last one first.
+    pub fn loads(&self) -> impl Iterator<Item = (isize, &web::Load)> {
+        self.web.iter().flat_map(|r| r.loads.iter().rev().map(|l| (r.window, l)))
     }
     /// How long there is no Explorer yet, in words. Rounded up, so that it never says nothing.
     pub fn alone_left(&self) -> Option<String> {
@@ -713,6 +846,45 @@ mod tests {
         // With a single bar nothing may go missing.
         st.cfg.bar.all_screens = false;
         assert_eq!(shown(&st, 1), "pin0 a2 b1");
+    }
+    #[test]
+    fn a_call_is_discord_at_the_microphone() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let by = |all: &[&str]| os::privacy::InUse { microphone: all.iter().map(|s| s.to_string()).collect(), ..Default::default() };
+        st.listening(by(&[r"C:\L\Elgato\WaveLink.exe", r"C:\L\ESDDiscord.exe"]));
+        assert!(st.call.is_none() && st.notch_tab() != Tab::Call);
+        st.listening(by(&[r"C:\L\Elgato\WaveLink.exe", r"C:\L\Discord\app-1\Discord.exe"]));
+        let since = st.call.as_ref().unwrap().1;
+        assert_eq!(st.notch_tab(), Tab::Call);
+        // Somebody else at the microphone does not start it anew.
+        st.listening(by(&[r"C:\L\Discord\app-1\Discord.exe", r"C:\obs.exe"]));
+        assert_eq!(st.call.as_ref().unwrap().1, since);
+        st.listening(by(&[]));
+        assert!(st.call.is_none());
+        // What Discord says counts more than the microphone.
+        st.listening(by(&[r"C:\L\Discord\app-1\Discord.exe"]));
+        st.voice = Voice::In { room: None, muted: false, deaf: false, me: String::new() };
+        st.calls();
+        assert!(st.call.is_none());
+        st.listening(by(&[]));
+        st.voice = Voice::In { room: Some(Default::default()), muted: false, deaf: false, me: String::new() };
+        st.calls();
+        assert!(st.call.is_some());
+    }
+    #[test]
+    fn what_a_browser_says_is_in_the_pill() {
+        use web::{Load, Order, Question, Report, Stage, Want};
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let load = |id, stage| Load { id, path: "a.zip".into(), got: 1, all: 4, stage };
+        st.web = vec![Report { window: 1, loads: vec![load(1, Stage::Done)], ..Default::default() }];
+        assert!(st.pill() == Pill::Idle && st.loads().count() == 1);
+        st.web.push(Report { window: 2, loads: vec![load(1, Stage::Going)], ..Default::default() });
+        assert!(st.pill() == Pill::Loads && st.notch_tab() == Tab::Loads);
+        st.web[1].ask = Some(Question { id: 7, host: "a.de".into(), want: Want::Camera });
+        assert!(st.pill() == Pill::Ask && st.question().map(|q| (q.0, q.1.id)) == Some((2, 7)));
+        st.web[1].sound = Some("Song".into());
+        let to = |id| crate::views::home::player_target(&st, id);
+        assert!(matches!(to("MSEdgeWebView2.exe"), Some(Act::Web(2, Order::Show, 0))) && to("").is_none());
     }
     #[test]
     fn a_holiday_lasts_all_day() {

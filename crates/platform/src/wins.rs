@@ -18,6 +18,7 @@ use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::HiDpi::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_DOWN, VK_RIGHT, VK_UP};
 use windows::Win32::UI::Shell::PropertiesSystem::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -359,15 +360,15 @@ fn sizeable(h: isize) -> bool {
     let w = hwnd(h);
     unsafe { GetWindowLongW(w, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0 && IsWindowVisible(w).as_bool() && !IsIconic(w).as_bool() && !hung(h) }
 }
-/// Show `seen` of it, no longer maximised. Waits for the window.
-fn put(h: isize, seen: Rect) {
+/// Show `seen` of it, no longer maximised. Waits for the window. `false` if Windows does not allow it.
+fn put(h: isize, seen: Rect) -> bool {
     unsafe {
         let w = hwnd(h);
         if IsZoomed(w).as_bool() {
             let _ = ShowWindow(w, SW_SHOWNOACTIVATE);
         }
         let [l, t, r, b] = edges_of(w, &outline(w));
-        let _ = SetWindowPos(w, None, (seen.x - l) as i32, (seen.y - t) as i32, (seen.w + l + r) as i32, (seen.h + t + b) as i32, SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(w, None, (seen.x - l) as i32, (seen.y - t) as i32, (seen.w + l + r) as i32, (seen.h + t + b) as i32, SWP_NOZORDER | SWP_NOACTIVATE).is_ok()
     }
 }
 /// Put these windows, front to back, side by side on their screen; once more, and they are back where they were.
@@ -395,19 +396,147 @@ pub fn arrange(windows: &[isize], monitor: isize) {
     let places = smooth_core::layout::tiles(all.len(), from(RECT { left: l, top: t, right: r, bottom: b }), 8.0 * dpi.0 as f32 / 96.0);
     for (h, place) in all.into_iter().zip(places) {
         let w = hwnd(h);
-        let mut was = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
-        let _ = unsafe { GetWindowPlacement(w, &mut was) };
+        let was = placement(w);
         let from = outline(w);
         put(h, place);
         moved.push(Moved { window: h, was, from, to: outline(w) });
     }
 }
-/// Win+Left and Win+Right: half of its screen.
-pub fn half(h: isize, left: bool) {
-    let m = unsafe { MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONEAREST) };
-    if let Some((l, t, r, b)) = crate::taskbar::work_area(id_of(m)).filter(|_| sizeable(h)) {
-        let half = (r - l) / 2;
-        put(h, from(if left { RECT { left: l, top: t, right: l + half, bottom: b } } else { RECT { left: l + half, top: t, right: r, bottom: b } }));
+/// Half of a screen, or a quarter if it only has the lower or the upper part.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Part {
+    right: bool,
+    lower: Option<bool>,
+}
+impl Part {
+    fn of(self, (l, t, r, b): (i32, i32, i32, i32)) -> Rect {
+        let (x, y) = (l + (r - l) / 2, t + (b - t) / 2);
+        let (l, r) = if self.right { (x, r) } else { (l, x) };
+        let (t, b) = match self.lower {
+            None => (t, b),
+            Some(false) => (t, y),
+            Some(true) => (y, b),
+        };
+        from(RECT { left: l, top: t, right: r, bottom: b })
+    }
+    /// The part that `seen` fills, give or take the few pixels Windows has its own mind about.
+    fn at(seen: Rect, area: (i32, i32, i32, i32)) -> Option<Part> {
+        let all = [false, true].into_iter().flat_map(|right| [None, Some(false), Some(true)].map(|lower| Part { right, lower }));
+        let near = |a: f32, b: f32| (a - b).abs() <= 12.0;
+        all.into_iter().find(|p| {
+            let r = p.of(area);
+            near(r.x, seen.x) && near(r.y, seen.y) && near(r.right(), seen.right()) && near(r.bottom(), seen.bottom())
+        })
+    }
+}
+#[derive(Debug, PartialEq)]
+enum Step {
+    /// There, on the screen so many further on.
+    Part(Part, isize),
+    /// To where it was before.
+    Back,
+    /// As for any other window.
+    Up,
+    Down,
+}
+/// What an arrow does to a window that is in this part of its screen.
+fn step(at: Option<Part>, key: VIRTUAL_KEY) -> Step {
+    let right = key == VK_RIGHT;
+    match (at, key) {
+        (None, VK_UP) => Step::Up,
+        (None, VK_DOWN) => Step::Down,
+        (None, _) => Step::Part(Part { right, lower: None }, 0),
+        (Some(p), VK_UP | VK_DOWN) => match (p.lower, key == VK_DOWN) {
+            (None, down) => Step::Part(Part { lower: Some(down), ..p }, 0),
+            (Some(false), false) => Step::Up,
+            (Some(true), true) => Step::Down,
+            _ => Step::Part(Part { lower: None, ..p }, 0),
+        },
+        (Some(p), _) if p.right == right => Step::Part(Part { right: !right, ..p }, if right { 1 } else { -1 }),
+        (Some(Part { lower: None, .. }), _) => Step::Back,
+        (Some(p), _) => Step::Part(Part { right, ..p }, 0),
+    }
+}
+/// A window we have put in a part of a screen. If it is not at `to` any more, somebody has moved it.
+struct Snapped {
+    window: isize,
+    part: Part,
+    was: WINDOWPLACEMENT,
+    to: RECT,
+}
+static SNAPPED: std::sync::Mutex<Vec<Snapped>> = std::sync::Mutex::new(vec![]);
+fn placement(w: HWND) -> WINDOWPLACEMENT {
+    let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+    let _ = unsafe { GetWindowPlacement(w, &mut p) };
+    p
+}
+/// Dragging a window to an edge is done by Windows itself, with or without Explorer. The arrows go on from there.
+fn docked(h: isize, screen: isize) -> Option<Snapped> {
+    let w = hwnd(h);
+    if !unsafe { IsWindowArranged(w) }.as_bool() {
+        return None;
+    }
+    let to = outline(w);
+    let ([l, t, r, b], o) = (edges_of(w, &to), from(to));
+    let part = Part::at(rect(o.x + l, o.y + t, o.w - l - r, o.h - t - b), crate::taskbar::work_area(screen)?)?;
+    Some(Snapped { window: h, part, was: placement(w), to })
+}
+/// Win and an arrow; with Shift only to another screen. Waits for the window, so not for the thread of the interface.
+pub fn snap(h: isize, key: VIRTUAL_KEY, shift: bool) {
+    let w = hwnd(h);
+    let mut all = SNAPPED.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|s| exists(s.window));
+    let known = all.iter().position(|s| s.window == h).map(|i| all.swap_remove(i)).filter(|s| s.to == outline(w));
+    let mut screens = crate::util::monitors();
+    screens.sort_by_key(|m| (m.x, m.y));
+    let here = unsafe { id_of(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST)) };
+    let further = |by: isize| {
+        let i = screens.iter().position(|m| m.id == here).unwrap_or(0) as isize;
+        screens.get((i + by).rem_euclid(screens.len().max(1) as isize) as usize).map_or(here, |m| m.id)
+    };
+    let known = known.or_else(|| docked(h, here));
+    let at = known.as_ref().map(|k| k.part);
+    let next = match at {
+        Some(p) if shift => Step::Part(p, if key == VK_RIGHT { 1 } else { -1 }),
+        None if shift => return carry(h, here, further(if key == VK_RIGHT { 1 } else { -1 })),
+        _ => step(at, key),
+    };
+    match next {
+        Step::Part(part, by) => {
+            let to = further(by);
+            let was = placement(w);
+            let Some(area) = crate::taskbar::work_area(to).filter(|_| sizeable(h)) else { return };
+            // On a screen with another scale it changes its size by itself, so it is told twice.
+            if put(h, part.of(area)) && (to == here || put(h, part.of(area))) {
+                all.push(Snapped { window: h, part, was: known.map_or(was, |k| k.was), to: outline(w) });
+            }
+        }
+        Step::Back => {
+            if let Some(k) = known {
+                let _ = unsafe { SetWindowPlacement(w, &WINDOWPLACEMENT { showCmd: SW_SHOWNOACTIVATE.0 as u32, ..k.was }) };
+            }
+        }
+        Step::Up => {
+            resize(h, true);
+            // So that it goes back to where it was at first, not to its part. Only on the same screen, or it would jump to the other.
+            if let Some(k) = known.filter(|k| id_of(unsafe { MonitorFromRect(&k.was.rcNormalPosition, MONITOR_DEFAULTTONEAREST) }) == here) {
+                let _ = unsafe { SetWindowPlacement(w, &WINDOWPLACEMENT { showCmd: SW_SHOWMAXIMIZED.0 as u32, ..k.was }) };
+            }
+        }
+        Step::Down => {
+            resize(h, false);
+            all.extend(known);
+        }
+    }
+}
+/// To the same place on another screen.
+fn carry(h: isize, from: isize, to: isize) {
+    let (Some(a), Some(b)) = (crate::taskbar::work_area(from), crate::taskbar::work_area(to).filter(|_| from != to)) else { return };
+    let r = outline(hwnd(h));
+    let same = |at: i32, (a, a2): (i32, i32), (b, b2): (i32, i32)| b + ((at - a) as i64 * (b2 - b) as i64 / (a2 - a).max(1) as i64) as i32;
+    let at = (same((r.left + r.right) / 2, (a.0, a.2), (b.0, b.2)), same((r.top + r.bottom) / 2, (a.1, a.3), (b.1, b.3)));
+    if let Some(l) = landing(h, at.0.clamp(b.0, b.2 - 1), at.1.clamp(b.1, b.3 - 1)) {
+        move_to(h, &l);
     }
 }
 fn id_of(m: HMONITOR) -> isize {
@@ -448,7 +577,28 @@ pub fn hung(h: isize) -> bool {
 pub fn is_shell(pid: u32) -> bool {
     let mut p = 0;
     unsafe { GetWindowThreadProcessId(GetShellWindow(), Some(&mut p)) };
-    pid == 0 || pid == p
+    // Without Explorer we draw it, but the shell window may belong to a part of Windows.
+    pid == 0 || pid == p || crate::alone::on() && pid == std::process::id()
+}
+/// A copy of ours, also from before the new name. The keeper of an older one is called `….old.exe` after an update, and the desktop depends on it.
+pub fn is_ours(path: &str) -> bool {
+    let name = path.rsplit('\\').next().unwrap_or(path).to_lowercase();
+    ["lasur", "leiste"].iter().any(|n| name.strip_prefix(n).and_then(|r| r.strip_suffix(".exe")).is_some_and(|r| r.is_empty() || r.starts_with(".old")))
+        || std::env::current_exe().is_ok_and(|p| p.to_string_lossy().eq_ignore_ascii_case(path))
+}
+/// The path of the program that has started this one, if that is still running.
+pub fn started_by(pid: u32) -> Option<String> {
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    unsafe {
+        let s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(s, &mut e).is_ok();
+        while more && e.th32ProcessID != pid {
+            more = Process32NextW(s, &mut e).is_ok();
+        }
+        let _ = CloseHandle(s);
+        more.then_some(e.th32ParentProcessID).and_then(process_path)
+    }
 }
 /// Programs that may be ended by their name: where they are, and their number. Ours is not among them.
 pub fn running() -> Vec<(String, u32)> {
@@ -459,7 +609,6 @@ pub fn running() -> Vec<(String, u32)> {
         unsafe { ProcessIdToSessionId(pid, &mut s) }.ok().map(|()| s)
     };
     let own = (std::process::id(), session(std::process::id()));
-    let ours = process_path(own.0).unwrap_or_default();
     let mut out = vec![];
     unsafe {
         let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
@@ -468,7 +617,7 @@ pub fn running() -> Vec<(String, u32)> {
         while more {
             let pid = e.th32ProcessID;
             if session(pid) == own.1 {
-                out.extend(process_path(pid).filter(|p| !p.eq_ignore_ascii_case(&ours)).map(|p| (p, pid)));
+                out.extend(process_path(pid).filter(|p| !is_ours(p)).map(|p| (p, pid)));
             }
             more = Process32NextW(s, &mut e).is_ok();
         }
@@ -823,10 +972,11 @@ mod tests {
     #[test]
     fn windows_are_put_in_order_and_back() {
         use windows::Win32::System::StationsAndDesktops::*;
+        use windows::Win32::UI::Input::KeyboardAndMouse::VK_LEFT;
         std::thread::spawn(|| unsafe {
             let d = CreateDesktopW(w!("LeisteArrange"), None, None, Default::default(), GENERIC_ALL.0, None).unwrap();
             SetThreadDesktop(d).unwrap();
-            let window = |style, n| id(CreateWindowExW(WS_EX_APPWINDOW, w!("STATIC"), w!("Leiste test"), style | WS_VISIBLE, 50 * n, 60 * n, 700, 500, None, None, None, None).unwrap());
+            let window = |style, n| id(CreateWindowExW(WS_EX_APPWINDOW, w!("STATIC"), w!("Lasur test"), style | WS_VISIBLE, 50 * n, 60 * n, 700, 500, None, None, None, None).unwrap());
             let all: Vec<isize> = (1..4).map(|n| window(WS_OVERLAPPEDWINDOW, n)).chain([window(WS_POPUP, 5)]).collect();
             let _ = ShowWindow(hwnd(all[1]), SW_MAXIMIZE);
             let m = id_of(MonitorFromWindow(hwnd(all[0]), MONITOR_DEFAULTTOPRIMARY));
@@ -844,14 +994,65 @@ mod tests {
             let _ = SetWindowPos(hwnd(all[0]), None, 5, 5, 600, 400, SWP_NOZORDER);
             arrange(&all, m);
             assert_eq!(places(), after);
-            half(all[0], true);
-            let (l, _, r, _) = crate::taskbar::work_area(m).unwrap();
-            assert!((outline(hwnd(all[0])).right - (l + (r - l) / 2)).abs() < 20);
+            let (l, t, r, b) = crate::taskbar::work_area(m).unwrap();
+            let (x, y) = (l + (r - l) / 2, t + (b - t) / 2);
+            let first = hwnd(all[0]);
+            let free = outline(first);
+            let near = |want: [i32; 4]| {
+                let o = outline(first);
+                assert!([o.left, o.top, o.right, o.bottom].iter().zip(want).all(|(a, b)| (a - b).abs() < 20), "{o:?} is not {want:?}");
+            };
+            for (key, want) in [(VK_LEFT, [l, t, x, b]), (VK_UP, [l, t, x, y]), (VK_RIGHT, [x, t, r, y]), (VK_DOWN, [x, t, r, b])] {
+                snap(all[0], key, false);
+                near(want);
+            }
+            snap(all[0], VK_LEFT, false);
+            assert_eq!(outline(first), free, "back to where it was");
+            // Moved by hand, it is not in its part any more.
+            snap(all[0], VK_LEFT, false);
+            let _ = SetWindowPos(first, None, l + 40, t + 40, 600, 400, SWP_NOZORDER);
+            snap(all[0], VK_RIGHT, false);
+            near([x, t, r, b]);
+            snap(all[3], VK_LEFT, false);
+            assert_eq!(outline(hwnd(all[3])), before[3], "its size is not ours to change");
         })
         .join()
         .unwrap();
     }
 
+    #[test]
+    fn a_docked_window_is_known_by_its_place() {
+        let area = (0, 0, 2560, 1440);
+        for right in [false, true] {
+            for lower in [None, Some(false), Some(true)] {
+                let p = Part { right, lower };
+                assert_eq!(Part::at(p.of(area), area), Some(p));
+            }
+        }
+        assert_eq!(Part::at(rect(1.0, 0.0, 1277.0, 1440.0), area), Some(Part { right: false, lower: None }));
+        assert_eq!(Part::at(rect(0.0, 0.0, 1700.0, 1440.0), area), None, "a third, as from the layouts of Windows 11");
+    }
+    #[test]
+    fn arrows_go_through_halves_and_quarters() {
+        use windows::Win32::UI::Input::KeyboardAndMouse::VK_LEFT;
+        let p = |right, lower| Some(Part { right, lower });
+        let to = |right, lower, by| Step::Part(Part { right, lower }, by);
+        for (at, key, want) in [
+            (None, VK_LEFT, to(false, None, 0)),
+            (None, VK_UP, Step::Up),
+            (None, VK_DOWN, Step::Down),
+            (p(false, None), VK_LEFT, to(true, None, -1)),
+            (p(true, None), VK_RIGHT, to(false, None, 1)),
+            (p(false, None), VK_RIGHT, Step::Back),
+            (p(false, None), VK_DOWN, to(false, Some(true), 0)),
+            (p(true, Some(true)), VK_UP, to(true, None, 0)),
+            (p(true, Some(true)), VK_LEFT, to(false, Some(true), 0)),
+            (p(true, Some(true)), VK_DOWN, Step::Down),
+            (p(true, Some(false)), VK_UP, Step::Up),
+        ] {
+            assert_eq!(step(at, key), want, "{at:?} {key:?}");
+        }
+    }
     #[test]
     fn a_window_shows_the_icon_it_was_given() {
         unsafe {

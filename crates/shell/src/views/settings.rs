@@ -25,10 +25,14 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Alerts => (g::BELL, tr("Notifications")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
         Page::Feeds => (g::GLOBE, tr("Weather")),
+        Page::Discord => (g::PHONE, "Discord"),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::About => (g::INFO, tr("About")),
     }
 }
+
+/// As high as what the window can be moved by.
+pub const TITLE: f32 = 60.0;
 
 pub fn draw(ui: &mut Ui, p: Page) {
     let c = ui.c;
@@ -60,6 +64,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
     let mut a = a.inset(26.0, 16.0);
     let mut head = a.cut_top(42.0);
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
+    ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::MINIMIZE, tr("Minimize"), Act::Minimize);
     ui.text(page(p).1, head, 20.0, 600, c.text);
     a.cut_top(8.0);
     // Measure the page by laying it out without painting.
@@ -207,22 +212,32 @@ fn rows(l: &mut List, p: Page) {
             l.section("Windows");
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
+            l.toggle(tr("Open folders in Lasur"), tr("From the bar, Start, the desktop and Win+E. Off opens Explorer"), cfg.general.files, |c| c.general.files ^= true);
+            l.toggle(tr("Play media in Lasur"), tr("Videos, music and pictures from our windows, the desktop and search"), cfg.general.player, |c| c.general.player ^= true);
+            l.button(tr("Open links in Lasur"), tr("You choose the browser in Windows settings"), tr("Choose"), Act::OfferBrowser);
             l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
             l.section(tr("Without Explorer"));
-            let alone = st.alone_until.is_some();
-            let how = if alone { tr("Ctrl+Alt+Shift+E brings it back") } else { tr("Save your work first. Ctrl+Alt+Shift+E brings Explorer back") };
-            l.switch(tr("Try without Explorer"), how, alone, Act::Alone(!alone));
-            if let Some(back) = super::bar::comes_back(st) {
-                l.button(&back, "", tr("15 minutes more"), Act::AloneMore);
-            } else {
-                let times = [5, 15, 30, 60].map(|m| {
-                    // `1h`, not `1h 0m`.
-                    let label = smooth_core::i18n::exact(m as i64 * 60).split(' ').next().unwrap_or_default().to_string();
-                    (label, cfg.general.alone_minutes == m, Act::Set(Rc::new(move |c: &mut Config| c.general.alone_minutes = m)))
-                });
-                l.choose(tr("How long it lasts"), "", &times);
+            if let Some(on) = st.sign_in {
+                let how = if st.session { tr("Off brings Explorer back at once. Save your work first") } else { tr("Instead of Explorer, for your account only") };
+                l.switch(tr("Sign in with Lasur"), how, on, Act::SignIn(!on));
+                l.note(tr("Hold Shift while signing in to get Explorer. After three crashes it comes back by itself."));
             }
-            l.note(tr("Leiste is then the taskbar and the desktop. Store apps and the Windows settings do not open until Explorer is back."));
+            if !st.session {
+                let alone = st.alone_until.is_some();
+                let how = if alone { tr("Ctrl+Alt+Shift+E brings it back") } else { tr("Save your work first. Ctrl+Alt+Shift+E brings Explorer back") };
+                l.switch(tr("Try without Explorer"), how, alone, Act::Alone(!alone));
+                if let Some(back) = super::bar::comes_back(st) {
+                    l.button(&back, "", tr("15 minutes more"), Act::AloneMore);
+                } else {
+                    let times = [5, 15, 30, 60].map(|m| {
+                        // `1h`, not `1h 0m`.
+                        let label = smooth_core::i18n::exact(m as i64 * 60).split(' ').next().unwrap_or_default().to_string();
+                        (label, cfg.general.alone_minutes == m, Act::Set(Rc::new(move |c: &mut Config| c.general.alone_minutes = m)))
+                    });
+                    l.choose(tr("How long it lasts"), "", &times);
+                }
+            }
+            l.note(tr("Lasur is then the taskbar and the desktop."));
         }
         Page::Look => {
             l.section(tr("Glass"));
@@ -232,6 +247,10 @@ fn rows(l: &mut List, p: Page) {
                 tr("Live blurs what is behind; wallpaper costs less"),
                 picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
             );
+            l.pick(tr("Bar and panels"), "", picks!(cfg.bar.black, bar.black; tr("Glass") => false, tr("Black") => true));
+            if cfg.bar.has_notch() {
+                l.pick(tr("Notch"), "", picks!(cfg.bar.notch_glass, bar.notch_glass; tr("Glass") => true, tr("Black") => false));
+            }
             let finish = [(tr("Clear glass"), Finish::CLEAR), (tr("Glossy"), Finish::GLOSSY), (tr("Matte"), Finish::MATTE)];
             let finish = finish.map(|(n, f)| (n.to_string(), cfg.look.finish() == f, Act::Set(Rc::new(move |c| c.look.set_finish(f)))));
             l.choose(tr("Finish"), tr("Sets the sliders below"), &finish);
@@ -264,6 +283,9 @@ fn rows(l: &mut List, p: Page) {
         Page::Bar => {
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
+            if cfg.bar.edge == Edge::Bottom {
+                l.toggle(tr("Notch at the top"), tr("Holds the pill and opens when pointed at"), cfg.bar.notch, |c| c.bar.notch ^= true);
+            }
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
             if cfg.bar.all_screens {
                 l.pick(
@@ -432,13 +454,15 @@ fn rows(l: &mut List, p: Page) {
             }
             l.field(tr("Add a calendar"), tr("Private .ics address from Google, Outlook or Apple"), Field::Calendar, "https://…");
         }
+        Page::Discord => discord(l),
         Page::Privacy => {
             l.section(tr("What stays here"));
             l.note(tr("There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
-            l.note(tr("Login codes are forgotten when Leiste closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
+            l.note(tr("Login codes are forgotten when Lasur closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
             l.note(tr("Weather comes from Open-Meteo once you choose one"));
+            l.note(tr("Faces in a call come from Discord once you have connected it"));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {
@@ -448,7 +472,7 @@ fn rows(l: &mut List, p: Page) {
             let last = || u.looked.map_or(String::new(), |t| tr("looked at {}").replace("{}", &st.clock(minutes(t))));
             match (&u.stage, u.newer()) {
                 (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
-                (_, Some(r)) => l.button(&title, &tr("Leiste {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
+                (_, Some(r)) => l.button(&title, &tr("Lasur {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
                 (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
                 (Stage::Failed(e), _) => l.button(&title, e, tr("Look again"), Act::LookForUpdate),
                 (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
@@ -461,6 +485,26 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }
+    }
+}
+
+fn discord(l: &mut List) {
+    use crate::call::{Cmd, Voice};
+    let st = l.ui.st;
+    let forget = || Act::Set(Rc::new(|c| c.feeds.discord.clear()));
+    if let Voice::In { .. } = st.voice {
+        return l.button(tr("Connected to Discord"), tr("The notch shows who is in the call"), tr("Disconnect"), forget());
+    }
+    l.note(tr("To see who is in the call, Discord needs to know Lasur once. Make an application there, switch on “Public Client” under OAuth2, add the address below as a redirect, and put its application ID here."));
+    l.button(tr("Your applications at Discord"), "", tr("Open"), Act::Url("https://discord.com/developers/applications".into()));
+    l.button(tr("Redirect"), smooth_core::discord::BACK, tr("Copy"), Act::Copy(smooth_core::discord::BACK.into()));
+    l.field(tr("Application ID"), "", Field::Discord, "123456789012345678");
+    match &st.voice {
+        Voice::Off => {}
+        Voice::Away => l.button(tr("Discord is not running"), "", tr("Disconnect"), forget()),
+        Voice::Asking => l.button(tr("Say yes in Discord now"), "", tr("Ask again"), Act::Call(Cmd::Ask)),
+        Voice::No(why) => l.button(tr("That did not work"), why, tr("Ask again"), Act::Call(Cmd::Ask)),
+        _ => l.button(tr("Discord is waiting for your yes"), "", tr("Connect"), Act::Call(Cmd::Ask)),
     }
 }
 

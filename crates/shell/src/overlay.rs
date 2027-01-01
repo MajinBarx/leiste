@@ -46,17 +46,26 @@ pub struct Cargo {
 
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
-    if st.cfg.bar.floating_panels {
-        None
-    } else {
-        panel_owner(w)
-    }
+    let floats = match w {
+        // Their buttons are on the bar, far from the notch.
+        What::Start | What::Folder if st.cfg.bar.has_notch() => true,
+        _ => st.cfg.bar.floating_panels && !(st.cfg.bar.has_notch() && panel_owner(w) == Some(Island::Pill)),
+    };
+    panel_owner(w).filter(|_| !floats)
+}
+/// It belongs to an island, but opens next to it.
+pub fn floats(st: &State, w: &What) -> bool {
+    panel_owner(w).is_some() && grows_from(st, w).is_none()
+}
+/// Whether it is shown in the notch, at rest or open.
+pub fn in_notch(st: &State, w: &What) -> bool {
+    st.cfg.bar.has_notch() && (*w == What::Island(Island::Pill) || grows_from(st, w) == Some(Island::Pill))
 }
 
 /// The island that normally expands, even when the panel is set to float.
 pub fn panel_owner(w: &What) -> Option<Island> {
     match w {
-        What::Home | What::Start | What::Folder | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
+        What::Home | What::Start | What::Folder | What::Code | What::Clips | What::Tasks | What::Shot | What::Update => Some(Island::Pill),
         What::Quick(_) => Some(Island::Status),
         _ => None,
     }
@@ -117,6 +126,8 @@ pub struct Shown {
     /// An island under the pointer while it is being dragged, and the pointer's place.
     pub held: Option<(Island, f32)>,
     pub cargo: Option<Cargo>,
+    /// Where the settings have been moved to.
+    pub settings_at: Option<(f32, f32)>,
 }
 
 /// The layers of a screen, from the top.
@@ -174,6 +185,8 @@ pub struct Overlay {
     unseen: bool,
     /// Something is full screen here, and the edge belongs to it.
     kept_off: bool,
+    /// Where the notch is at rest, as the browsers know it.
+    notch: usize,
     hide_at: Option<Instant>,
 }
 
@@ -235,6 +248,7 @@ impl Overlay {
             alone: false,
             unseen: false,
             kept_off: false,
+            notch: 0,
             hide_at: None,
         };
         win::visible(show, true);
@@ -268,7 +282,7 @@ impl Overlay {
             None => Backdrop::Live,
         };
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st), st.cfg.look.refraction)?;
-        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens, pal: st.pal };
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             s.redo(&cx, &self.style)?;
         }
@@ -324,6 +338,9 @@ impl Overlay {
             if let (Some(old), Some((_, new))) = (old, places.iter().find(|p| p.0 == Island::Status)) {
                 let dx = old.rect.x - new.x;
                 places.retain_mut(|(i, r)| {
+                    if *i == Island::Pill && st.cfg.bar.has_notch() {
+                        return true;
+                    }
                     r.x += dx;
                     *i == Island::Status || (r.x >= layout::MARGIN && r.right() <= self.ctx.w - layout::MARGIN)
                 });
@@ -341,7 +358,7 @@ impl Overlay {
         }
         let bottom = st.cfg.bar.edge == Edge::Bottom;
         let edge = if bottom { (0.5, 1.0) } else { (0.5, 0.0) };
-        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens, pal: st.pal };
         let size = (self.m.w as f32, self.m.h as f32);
         let first = self.bar.is_empty();
         let unseen = std::mem::take(&mut self.unseen);
@@ -349,7 +366,9 @@ impl Overlay {
         let mut old = std::mem::take(&mut self.bar);
         for (i, r) in &places {
             let what = panel.as_ref().map(|p| &p.what).filter(|_| grown.is_some_and(|(owner, _)| owner == *i)).cloned().unwrap_or(What::Island(*i));
-            match old.iter().position(|b| b.0 == *i) {
+            let notch = *i == Island::Pill && st.cfg.bar.has_notch();
+            let cx = Cx { pal: if notch { st.notch_pal() } else { st.pal }, ..cx };
+            match old.iter().position(|b| b.0 == *i && b.1.notch == notch) {
                 Some(k) => {
                     let (_, mut s) = old.remove(k);
                     let held = shown.held.is_some_and(|h| h.0 == *i);
@@ -375,7 +394,7 @@ impl Overlay {
                     self.bar.push((*i, s));
                 }
                 None => {
-                    let s = Surface::new(&cx, &self.style, size, &what, *r, edge)?;
+                    let s = Surface::new(&cx, &self.style, size, &what, *r, if notch { (0.5, 0.0) } else { edge })?;
                     let c = Carrier::new(&self.gfx, &s.glass)?;
                     self.bars.Children()?.InsertAtTop(&c.visual)?;
                     if first || !self.side.shows(*i) {
@@ -398,7 +417,7 @@ impl Overlay {
         if first {
             self.carry(st, motion, None, |i| self.side.shows(i).then_some(true));
         }
-        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens, pal: st.pal };
 
         // What floats: at most one popover, one sheet, one menu, one tooltip.
         let floating = |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet);
@@ -406,11 +425,12 @@ impl Overlay {
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
+                What::Settings(_) if shown.settings_at.is_some() => layout::moved(cx.ctx, shown.settings_at.unwrap_or_default(), s),
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
                 What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
-                w if st.cfg.bar.floating_panels && panel_owner(w).is_some() => layout::popover(st, cx.ctx, p.from, s),
+                w if floats(st, w) => layout::popover(st, cx.ctx, p.from, s),
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
         };
@@ -450,7 +470,23 @@ impl Overlay {
             self.pictures(motion);
         }
         self.mask(st);
+        self.show_notch(st);
         Ok(())
+    }
+    /// Browsers leave room for the notch. What only opens for a moment does not move their tabs.
+    fn show_notch(&mut self, st: &State) {
+        let pill = self.bar.iter().find(|b| b.0 == Island::Pill).map(|b| &b.1);
+        let now = match pill {
+            _ if !st.cfg.bar.has_notch() => 0,
+            Some(s) if s.what == What::Island(Island::Pill) && !matches!(st.pill(), Pill::Volume | Pill::Ask | Pill::Toast | Pill::Shot | Pill::Code) => {
+                let r = px(s.rect, self.scale);
+                win::pack(r.x as u16, r.right() as u16, r.bottom() as u16)
+            }
+            _ => return,
+        };
+        if std::mem::replace(&mut self.notch, now) != now {
+            win::notch(self.show, now);
+        }
     }
 
     /// The picture of a carried window, if any of it is on this screen.
@@ -469,7 +505,7 @@ impl Overlay {
         if cargo.is_none() && self.cargo.is_none() && self.target.is_none() {
             return Ok(());
         }
-        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens, pal: st.pal };
         let size = (self.m.w as f32, self.m.h as f32);
         let card = cargo.and_then(|c| Some((What::Carried(c.win), self.card(c)?)));
         match (self.cargo.as_mut(), &card) {
@@ -620,6 +656,7 @@ impl Overlay {
         let corner = i == Island::ShowDesktop && r.right() > self.ctx.w - layout::MARGIN - 1.0;
         let r = if corner { rect(r.x, r.y, self.ctx.w - r.x, r.h) } else { r };
         match st.cfg.bar.edge {
+            _ if i == Island::Pill && st.cfg.bar.has_notch() => r,
             Edge::Bottom => rect(r.x, r.cy(), r.w, self.ctx.h - r.cy()),
             Edge::Top => rect(r.x, 0.0, r.w, r.cy()),
         }
@@ -655,7 +692,8 @@ impl Overlay {
     }
     /// Do something to a surface that may paint.
     pub fn with<R>(&mut self, st: &State, motion: Motion, s: Slot, f: impl FnOnce(&Cx, &mut Surface) -> R) -> Option<R> {
-        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let pal = if s == Slot::Bar(Island::Pill) && st.cfg.bar.has_notch() { st.notch_pal() } else { st.pal };
+        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens, pal };
         let surface = match s {
             Slot::Menu => self.menu.as_mut(),
             Slot::Sheet => self.sheet.as_mut(),
@@ -716,7 +754,7 @@ impl Overlay {
     /// Send islands over the edge (`false`) or bring them back (`true`), in a wave that starts at
     /// `from`, a place along the bar, or ends there. Returns how long the last one is on its way.
     fn carry(&self, st: &State, motion: Motion, from: Option<f32>, which: impl Fn(Island) -> Option<bool>) -> Duration {
-        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens, pal: st.pal };
         let x = from.unwrap_or(self.ctx.w / 2.0);
         let dy = if st.cfg.bar.edge == Edge::Bottom { 76.0 } else { -76.0 } * self.scale;
         // The pill alone comes out from below itself.
@@ -725,6 +763,7 @@ impl Overlay {
         let (first, last) = list.iter().map(|l| far(l.1.rect)).fold((f32::MAX, 0.0f32), |a, f| (a.0.min(f), a.1.max(f)));
         let mut longest = Duration::ZERO;
         for (i, s, c, on) in list {
+            let dy = if s.notch { -dy.abs() } else { dy };
             let f = far(s.rect);
             // Gathered under the pointer, from where they spread out.
             let pull = if self.alone { 0.0 } else { ((x - s.rect.cx()) * 0.24).clamp(-150.0, 150.0) * self.scale };
@@ -795,7 +834,7 @@ impl Overlay {
     }
     /// An island rises to meet the pointer.
     pub fn lift(&self, st: &State, i: Island, up: bool, motion: Motion) {
-        let Some(s) = self.surface(Slot::Bar(i)).filter(|s| i != Island::Apps && (!up || matches!(s.what, What::Island(_)))) else { return };
+        let Some(s) = self.surface(Slot::Bar(i)).filter(|s| i != Island::Apps && !s.notch && (!up || matches!(s.what, What::Island(_)))) else { return };
         let dy = if st.cfg.bar.edge == Edge::Bottom { -3.0 } else { 3.0 } * self.scale;
         let _ = s.glass.lift(if up && !motion.reduced { dy.round() } else { 0.0 }, motion.follow());
     }
@@ -985,13 +1024,21 @@ mod tests {
     fn floating_panels_leave_their_islands_in_place() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
+        st.cfg.bar.notch = false;
         for floating in [false, true, false] {
             st.cfg.bar.floating_panels = floating;
-            for what in [What::Start, What::Folder, What::Home, What::Clips, What::Code, What::Shot, What::Update] {
+            for what in [What::Start, What::Folder, What::Home, What::Clips, What::Tasks, What::Code, What::Shot, What::Update] {
                 assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Pill));
             }
             assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), (!floating).then_some(Island::Status));
             assert_eq!(grows_from(&st, &What::Widget(Island::Cpu)), None);
+        }
+        st.cfg.bar.notch = true;
+        for floating in [false, true] {
+            st.cfg.bar.floating_panels = floating;
+            assert_eq!(grows_from(&st, &What::Home), Some(Island::Pill));
+            assert!(floats(&st, &What::Start) && floats(&st, &What::Folder) && !floats(&st, &What::Clips));
+            assert_eq!(floats(&st, &What::Quick(Quick::Main)), floating);
         }
     }
     #[test]

@@ -43,6 +43,7 @@ pub fn just_replaced() -> bool {
 /// Once nobody needs them any more.
 pub fn clean() {
     clean_beside(&exe());
+    crate::install::leave_old();
 }
 pub fn clean_beside(exe: &Path) {
     for f in [new(exe), old(exe)] {
@@ -51,7 +52,7 @@ pub fn clean_beside(exe: &Path) {
 }
 
 /// GitHub shows a private repository only to those who have signed in, and `gh` has, if it is there.
-/// Leiste itself never sees a password or a token.
+/// Lasur itself never sees a password or a token.
 fn gh(args: &[&str]) -> Option<Vec<u8>> {
     let out = Command::new("gh").arg("api").args(args).stdin(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).output().ok()?;
     out.status.success().then_some(out.stdout)
@@ -111,15 +112,20 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
         f.sync_all()
     };
     // A folder that belongs to administrators, for example.
-    write().map_err(|e| format!("{} {e}", tr("Leiste cannot change its own file:")))?;
-    if says(&new).as_deref() != Some(&format!("{} {}", smooth_core::APP, r.version)) {
+    write().map_err(|e| format!("{} {e}", tr("Lasur cannot change its own file:")))?;
+    if says(&new).as_deref() != Some(&format!("{} {}", release::called(&new), r.version)) {
         let _ = std::fs::remove_file(&new);
         return Err(tr("The new version does not start on this computer").into());
     }
     make_room(&old, Duration::from_secs(30));
     // Windows lets a program that is running be renamed, but not overwritten.
     let swapped = std::fs::rename(exe, &old).and_then(|_| std::fs::rename(&new, exe).inspect_err(|_| drop(std::fs::rename(&old, exe))));
-    swapped.map_err(|e| format!("{} {e}", tr("Leiste cannot change its own file:")))?;
+    swapped.map_err(|e| format!("{} {e}", tr("Lasur cannot change its own file:")))?;
+    // Who has started the shell also watches over the new one.
+    // shortcut: that is still the old program, so its file stays in use, and a second update has to wait until the next sign-in.
+    if crate::signin::session() {
+        return Ok(());
+    }
     let mut c = Command::new(&old);
     c.args(["--handover", &std::process::id().to_string(), &r.version.to_string()]).args(trial.then_some("--try"));
     c.creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn().map(drop).map_err(|e| {
@@ -158,6 +164,13 @@ fn wait(p: &mut Child, time: Duration) -> Option<bool> {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// The new version does not start: put the one before in its place again.
+pub fn put_back() -> bool {
+    let exe = crate::install::installed();
+    let _ = std::fs::remove_file(new(&exe));
+    old(&exe).exists() && std::fs::rename(&exe, new(&exe)).and_then(|_| std::fs::rename(old(&exe), &exe)).is_ok()
 }
 
 /// The old program, started under its new name: wait for the running copy to end, start the new one,

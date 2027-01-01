@@ -1,6 +1,54 @@
 # Changes · Änderungen
 
-What stands under a version becomes the text of its release and is shown in Leiste, in English and German.
+What stands under a version becomes the text of its release and is shown in Lasur, in English and German.
+
+## 0.8.0
+
+Leiste is now called Lasur. This is the biggest update so far, and much of it is an early alpha. The README says which parts.
+
+### New
+
+- A new name: Lasur, German for a clear glaze. Your settings move over by themselves.
+- A notch: the pill now hangs from the upper edge and opens when pointed at, with music, sound, timer, to-do list, clipboard, calendar and apps. You can bring the old place back in the settings of the bar.
+- Black instead of glass, for the notch and for the bar.
+- A button in the notch that mutes the microphone while a program listens.
+- Alpha: a file window with tabs, previews, columns of your choice, undo, and one name for many files.
+- Alpha: a player for videos, music and pictures.
+- Alpha: a browser based on WebView2, with extensions from the Chrome Web Store, pinned extensions, tabs that can be dragged into other windows, a private window and a simple ad blocker.
+- Alpha: Discord calls in the notch. See who is there and who speaks, mute, deafen, leave, and set how loud each person is. This needs your own application at Discord.
+- Alpha: signing in with Lasur instead of Explorer, or trying that for a few minutes. Off unless you switch it on.
+- A task manager, jump lists, ending programs from search, and Win with the arrow keys without Explorer.
+- The temperature of the processor, if FanControl runs with its MCP plugin.
+
+### Better
+
+- The settings can be moved and minimised.
+
+### Good to know
+
+- The program is now called lasur.exe. The file leiste.exe in the release is the same program, so that older versions find the update.
+
+### Neu
+
+- Ein neuer Name: Lasur. Deine Einstellungen ziehen von selbst um.
+- Eine Notch: Die Pille hängt jetzt am oberen Rand und öffnet sich beim Draufzeigen, mit Musik, Ton, Timer, Aufgaben, Zwischenablage, Kalender und Apps. In den Einstellungen der Leiste holst du den alten Platz zurück.
+- Schwarz statt Glas, für die Notch und für die Leiste.
+- Ein Knopf in der Notch, der das Mikrofon stummschaltet, solange ein Programm zuhört.
+- Alpha: ein Dateifenster mit Tabs, Vorschau, eigenen Spalten, Rückgängig und einem Namen für viele Dateien.
+- Alpha: ein Player für Videos, Musik und Bilder.
+- Alpha: ein Browser auf Basis von WebView2, mit Erweiterungen aus dem Chrome Web Store, angehefteten Erweiterungen, Tabs zum Ziehen in andere Fenster, privatem Fenster und einfachem Werbeblocker.
+- Alpha: Discord-Anrufe in der Notch. Du siehst, wer da ist und wer spricht, kannst stummschalten, den Ton ausschalten, auflegen und jede Person einzeln lauter oder leiser stellen. Dafür brauchst du eine eigene Anwendung bei Discord.
+- Alpha: mit Lasur statt mit dem Explorer anmelden oder das ein paar Minuten ausprobieren. Aus, solange du es nicht einschaltest.
+- Ein Task-Manager, Sprunglisten, Programme per Suche beenden und Win mit den Pfeiltasten ohne Explorer.
+- Die Temperatur des Prozessors, wenn FanControl mit seinem MCP-Plugin läuft.
+
+### Besser
+
+- Die Einstellungen lassen sich verschieben und minimieren.
+
+### Gut zu wissen
+
+- Das Programm heißt jetzt lasur.exe. Die Datei leiste.exe in der Veröffentlichung ist dasselbe Programm, damit ältere Versionen das Update finden.
 
 ## 0.7.8
 

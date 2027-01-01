@@ -1,6 +1,6 @@
-# How Leiste works
+# How Lasur works
 
-Written for [Smooth](https://github.com/fursonek/smooth), which Leiste is based on, and still true for most of it.
+Written for [Smooth](https://github.com/fursonek/smooth), which Lasur is based on, and still true for most of it.
 
 This is the map: what the parts are, which rules hold them together, and the reasons that cannot be read from the code.
 
@@ -130,7 +130,7 @@ appears and the volume changes at the same moment, the window is hidden and the 
 somebody else's business: a program that sets the volume by itself, or the brightness, which has the same window.
 
 The window that Windows pops its notifications up in is hidden the same way while the pill shows them, or each would come twice. No setting of
-Windows is changed, and the next one shows by itself once Leiste is gone. In a game, over a video on the only screen with a bar, or with "Show in
+Windows is changed, and the next one shows by itself once Lasur is gone. In a game, over a video on the only screen with a bar, or with "Show in
 the pill" off, it stays.
 
 ## Handing on the keyboard
@@ -167,7 +167,7 @@ goes, and a screenshot that nobody took flies back into the pill.
 2. The guard process waits for the main one to end, for whatever reason, and puts it back. It is started by an intermediate process that ends at once,
    so it does not belong to the process tree of the main one and “End process tree” does not reach it.
    If Explorer is down at that moment, the guard keeps trying for ten minutes.
-3. If both die, the next start (or `smooth --restore`) finds the file.
+3. If both die, the next start (or `lasur --restore`) finds the file.
 4. If Explorer restarts, it broadcasts `TaskbarCreated`. The new taskbar is hidden again.
 
 Whoever asks Explorer for something waits for its answer. That is what the thread `taskbar` is for: the interface only ever leaves a
@@ -179,18 +179,44 @@ copies Explorer's updated rectangle back, so in-process, elevated, and third-par
 
 ## Without Explorer
 
-`leiste --alone 15`, or the switch on the first page of the settings, is a trial of being the whole shell (`platform/alone.rs`). Nothing is registered: signing in always starts Explorer.
+`lasur --alone 15`, or the switch on the first page of the settings, is a trial of being the whole shell (`platform/alone.rs`). Nothing is registered for it.
 
 1. A guard of its own kind starts first (`guard::watch_alone`). It holds Ctrl+Alt+Shift+E and the clock, so both work even if the main process hangs.
    Without its answer nothing else happens. "15 minutes more" reaches it over a semaphore, up to an hour from then on. The pill shows how long
    it still lasts when it has nothing else to say, and always in the last two minutes.
 2. `explorer.txt` is written, and Explorer gets the message that "Exit Explorer" sends. It is never killed: Windows would start it again.
-3. A window called `Progman` with the wallpaper becomes the shell window. While there is one, opening a folder does not start all of Explorer.
+3. `ShellAppRuntime.exe`, a part of Windows, is started and takes the shell window. Store apps and the settings only open while it runs.
+   Microsoft does not document it. If it is missing or does not come up within 5 s, our own window becomes the shell window and only those apps are missing.
+   Either way a window called `Progman` with the wallpaper lies over it. While there is a shell window, opening a folder does not start all of Explorer.
+   Packaged apps are started with `IApplicationActivationManager`, as `shell:AppsFolder` needs Explorer.
 4. The tray host has nobody to pass things on to. The work area is set directly, and Windows is not told about Win, as nobody would answer.
-5. At the end the main process just ends. Windows notices that the owner of the shell window is gone and starts Explorer; the guard waits for that,
-   and does it if nothing happens. If both die, the next start or `--restore` finds the file.
+5. At the end the main process just ends. The guard ends `ShellAppRuntime.exe`. Windows notices that the owner of the shell window is gone and starts Explorer; the guard waits for that,
+   and does it if nothing happens. If `ShellAppRuntime.exe` ends early, so does the trial. If both die, the next start or `--restore` finds the file.
 
-Not there yet: app bars of other programs, Win+Left and Win+Right, starting programs at sign-in.
+Win and the arrows are ours then (`wins::snap`): halves, quarters, back to where the window was, and on to the next screen; with Shift only to the next screen.
+
+Not there yet: app bars of other programs. Dragging a window to an edge is not ours to do: the docking is in `win32k`, not in Explorer. The arrows only look
+up where Windows has put it (`wins::docked`) and go on from there.
+
+The task manager (`views/tasks.rs`) shows programs, not processes: what runs from one file is one row, as in the panels of the processor and the memory.
+A click only chooses a row, as the list moves while it is measured; ending is a second step. Ctrl+Shift+Esc stays with Windows, for when we are what hangs.
+
+### From signing in on
+
+The switch "Sign in with Lasur" (off unless somebody turns it on, and only for an installed copy) writes one value for the current user:
+`Winlogon\Shell` = `"…\lasur.exe" --shell`. All of it is in `shell/signin.rs`.
+
+1. Windows starts the keeper. It ends at once if the value does not name it, or if there is a keeper or any other shell already. With Shift held down or in safe mode it goes straight to 5.
+2. The keeper starts `--session`, which takes the shell window like above (`alone::take`), without a guard or a clock. It has 20 s until its bar is there.
+3. Then the keeper starts what starts with Windows (`apps::run_startup`), once per session: the `Run` keys, the two startup folders and Store apps, but not
+   what is switched off in Task Manager. Windows has `runonce.exe /AlternateShellStartup` for that, but it ignores those switches. Lasur's own entry says `--quiet`, which does nothing if a copy is running.
+4. The exit code of the session says what is wanted. Any code but our own counts as a crash, and three within ten minutes are too many. After an update the
+   old file is put back first. While Windows is signing out, nothing is decided.
+5. Explorer comes back: first the value is deleted, as Explorer only opens a folder while it names somebody else, then as at the end of a trial.
+   So there is no Explorer for once: whatever brings it back also turns the switch off. Ctrl+Alt+Shift+E is in the keeper.
+
+If the file itself is gone, Windows shows an empty screen: Ctrl+Alt+Del, Task Manager, Run new task, `reg delete "HKCU\Software\Microsoft\Windows NT\CurrentVersion\Winlogon" /v Shell`, and sign in again.
+Without Explorer Windows only knows one wallpaper for all screens. What each showed is written to `wallpapers.json` when the switch is turned on or a trial begins, and so is what is chosen for one screen in the wallpaper widget. It counts until Windows has another one for all.
 
 The icons lie in a see-through window over the wallpaper, so programs with moving wallpapers can put theirs in between. They are on the main screen, in columns up to the bar. Glass lies only under the one pointed at
 or chosen. Their menu is the one of Windows. Several can be
@@ -204,6 +230,14 @@ What a screen shows of the bar is one of four things (`Side` in `shell/overlay.r
 of the screen, or nothing. A pure function decides, from whether the bar is unwanted there (a full-screen window, the setting, a window that
 reaches it), whether the pointer called it back, whether something of it is open, and whether the pill has something to say.
 
+- With the bar at the bottom the pill hangs from the upper edge as a notch (`bar.notch`, `views/notch.rs`), and nothing else in the row moves for it.
+  Its glass reaches above the screen, so only the lower corners are round; two small ears next to it make the edge flow into it (`Glass::hang`).
+  It is black unless `bar.notch_glass` makes it glass (`State::notch_pal`); `bar.black` makes the bar and every panel black the same way (`state::colours`). It stays while the bar is away, and goes only for something full screen. Everything that belongs to the pill grows
+  out of it; Start and the folder stay at the bar (`floats` in `overlay.rs`). `--render notch-media`, `notch-day`, `notch-pill-toast`… draw it.
+- While somebody listens the pill has a button for the microphone (`Ui::microphone`). It mutes the input itself for every program: the microphones in
+  use, or other inputs only if there are none, so that a mixer keeps its other sounds (`meant` in `platform/audio.rs`). A program that listens to more than two
+  inputs is taken for a mixer and does not count as somebody. The way back stays as long as the microphone is off because of us.
+- The settings are moved by their upper edge (`Grab::Settings`) and put away into the apps island (`State::minimized`).
 - The islands are one row in the middle of the screen. A pill that comes out alone takes the middle itself, and slides to its place in the row
   if the rest of the bar follows.
 - With nothing to show, the window is hidden too, so the system can hand the screen to a video or a game directly.
@@ -213,7 +247,7 @@ reaches it), whether the pointer called it back, whether something of it is open
   unseen while the mouse turns the view.
 - The space between an island and the edge belongs to the island. The pointer that called the bar is right there, so it already points at something,
   and the edge is easy to hit.
-- To notice windows that come close, Smooth listens to the end of every move, and to changes of place only from the thread of the window in
+- To notice windows that come close, Lasur listens to the end of every move, and to changes of place only from the thread of the window in
   front: listened to globally, they are reported for everything that moves, the pointer included. A look every two seconds catches the rest.
 
 ## Moving windows
@@ -239,32 +273,22 @@ through the shortcut the app stored, as apps from the Store keep more in it than
 
 ## Ending programs
 
-"kill discord" offers to end everything that runs from one file. Only the beginning of a word counts. The desktop, Leiste itself
+"kill discord" offers to end everything that runs from one file. Only the beginning of a word counts. The desktop, Lasur itself
 and parts of Windows without a window are never offered.
 
 ## Notification-area icons
 
-Programs send their icons to the window of class `Shell_TrayWnd`. Smooth has one of the same name in front of Explorer's, reads each request, and
-passes it on unchanged, so Explorer stays up to date and takes over without a gap when Smooth ends. The layout of those requests is
+Programs send their icons to the window of class `Shell_TrayWnd`. Lasur has one of the same name in front of Explorer's, reads each request, and
+passes it on unchanged, so Explorer stays up to date and takes over without a gap when Lasur ends. The layout of those requests is
 not documented by Microsoft; the notes of the [ManagedShell](https://github.com/cairoshell/ManagedShell) project (Apache-2.0) were the source.
 The parser accepts any bytes without panicking.
 
-## Limits and faces
-
-Plan limits are read, never asked for. `core/usage.rs` turns each source into the same accounts: the files T3 Code refreshes in
-`~/.t3/caches` (only the limits; the rest of those files is left alone), the sessions Codex writes down, what Claude Code hands to its status
-line, the history the Claude app keeps of its percentages (without when they start over; that is taken from another reading if one knows), and files or addresses in a format of our own. The same account from two sources is one account, with the newer numbers. An
-account T3 Code has not refreshed for a day longer than the others is a leftover and is not shown. Numbers, bars and rings say what is left, unless the settings ask for what is used.
-
-The agents of T3 Code come from its database, `userdata/statev2.sqlite`. It is opened read-only and only for the length of one query (3 ms on a
-database of 1.2 GB), because T3 Code replaces the file when it tidies up, and only after its write-ahead log has changed. The query asks for
-titles and states, never for messages. `core/agents.rs` decides what they mean, by the rules T3 Code applies itself. A database this does not
-understand is the same as none.
+## Faces in notifications
 
 Windows gives other programs the words of a notification but not its picture. That is in the original text, which Windows keeps in
 `wpndatabase.db`; it is opened read-only, with the SQLite that comes with Windows, and only when there is a new notification. That there is one shows in the size and
 the time of that file and its write-ahead log: asking Windows for the list takes several calls into another process for every notification in it, which with
-50 of them was all the work an idle Smooth did (`core/looks.rs`). If reading ever stops working, the icon of the app
+50 of them was all the work an idle Lasur did (`core/looks.rs`). If reading ever stops working, the icon of the app
 is shown instead.
 
 The same text can say where a click leads. An address that anybody can open is opened; what only the sender understands is not guessed at, and the app
@@ -304,30 +328,48 @@ process means nothing. An app counts as gone when its entry is, and only then do
 
 ## Updating
 
-`shell/update.rs` does it, `core/release.rs` reads what GitHub says. Smooth looks for a new version 40 seconds after it starts and every six hours, and tells about each
+`shell/update.rs` does it, `core/release.rs` reads what GitHub says. Lasur looks for a new version 40 seconds after it starts and every six hours, and tells about each
 version once. Unless that is switched off, it installs each version by itself, once, and not during a game or while a panel is open.
 
-A release counts if it is neither a draft nor a preview, its number is higher, and it has a file `leiste.exe` in this repository with a
+A release counts if it is neither a draft nor a preview, its number is higher, and it has a file `lasur.exe` in this repository with a
 SHA-256 sum. The sum is the one GitHub works out for every uploaded file, and nothing is run before it matches. It guards against a broken download, not
 against somebody who can publish releases here; that would take a signature.
 
 A running program cannot be overwritten, but it can be renamed. So:
 
-1. The download goes next to the program as `leiste.new.exe`, and has to answer `--version` with `Leiste x.y.z`, the version it was announced as.
+1. The download goes next to the program as `lasur.new.exe`, and has to answer `--version` with `Lasur x.y.z`, the version it was announced as.
    A file for another processor, or one that a virus scanner took away, fails here, while nothing has changed yet.
-2. The program is renamed to `leiste.old.exe`, the new one to `leiste.exe`.
-3. `leiste.old.exe --handover` waits for the running copy to end, starts the new one and watches it for 20 seconds. If it ends badly or has no
+2. The program is renamed to `lasur.old.exe`, the new one to `lasur.exe`.
+3. `lasur.old.exe --handover` waits for the running copy to end, starts the new one and watches it for 20 seconds. If it ends badly or has no
    windows by then, the names are changed back, the old version starts, and says what happened.
-4. The new copy deletes `leiste.old.exe` once that is over.
+4. The new copy deletes `lasur.old.exe` once that is over.
 
 So two things have to stay as they are, because older versions rely on them: the name of the file in a release, and the answer to `--version`.
 
-GitHub answers “not found” for a repository that is not public. In that case Smooth asks `gh`, GitHub's own command line tool, if it is installed;
-it signs in by itself, and Smooth never sees a token.
+GitHub answers “not found” for a repository that is not public. In that case Lasur asks `gh`, GitHub's own command line tool, if it is installed;
+it signs in by itself, and Lasur never sees a token.
+
+### The name before
+
+Up to 0.7.8 the program was called Leiste. `core::BEFORE` has that name, and these places still know it:
+
+- A file called `leiste*.exe` answers `--version` with `Leiste x.y.z`, as the old updater takes nothing else. It only looks for
+  `leiste.exe` in `MajinBarx/leiste`, so every release has the program under both names. The project has kept its address on GitHub; should it
+  move to `MajinBarx/lasur`, `core/release.rs` already accepts that.
+- The first run after such an update stays where it is, because the old program watches it. The next start without that watch moves
+  everything (`install::move_in`): data folder, program, shortcut, *Installed apps*, start with Windows, and the entry for signing in. The keeper
+  does it before it starts the shell, and goes on running from the old file until the next sign-in. `install::leave_old` then tidies up.
+- Kernel objects are still called `Leiste…`, as an old keeper and a new shell have to find each other.
+
+## How hot the processor is
+
+Windows tells only drivers, and Lasur installs none. While the task manager or the processor panel is open, `platform/stats.rs` asks the MCP
+plugin of FanControl on `127.0.0.1:48620` for its list of temperatures, and `core/heat.rs` picks the processor. Nothing leaves the computer and nothing
+is changed there. Without an answer there is no number, and the next question comes 15 seconds later.
 
 ## Files
 
-In `%LOCALAPPDATA%\Leiste` (or the folder in `SMOOTH_HOME`):
+In `%LOCALAPPDATA%\Lasur` (or the folder in `SMOOTH_HOME`):
 
 | | |
 |---|---|
@@ -337,17 +379,69 @@ In `%LOCALAPPDATA%\Leiste` (or the folder in `SMOOTH_HOME`):
 | `taskbar.txt` | there only while the taskbar is hidden |
 | `timer.json` | there only during an update: the timer that was running |
 | `update.json` | which version ran last, and which one you have been told about |
-| `claude.json` | the last plan limits Claude Code reported |
+| `player.json` | how loud the player is, and where the last 200 videos were left |
+| `browser.json` | open tabs, bookmarks and the history of the browser |
+| `discord.key` | the key Discord gave, encrypted for this Windows user |
+| `web` | what WebView2 keeps: cookies, saved pages and passwords |
 | `crash.txt` | the last panic, if there was one; it is not sent anywhere |
 
 Every file is written next to the old one and then swapped in, so a power cut leaves either the old or the new version.
 
+## The player
+- `lasur --play FILE…` is a process of its own, too (`shell/src/player.rs`). One file alone has the others of its kind in the folder behind it. Pictures each get a window; videos and music go to the one that already plays (`WM_COPYDATA`).
+- `platform/player.rs` is the `MediaPlayer` of Windows. Its pictures are a surface for the compositor, so the controls are glass on top of them like everywhere else. It tells Windows what is on, and the notch hears of it there, as of any other player.
+- What can be played is what Windows can play. Where it cannot, the window says so and offers the usual program.
+- `core/play.rs` knows the endings, where a video was left (`player.json`) and where a picture lies. `.gif` is left out, as it would stand still, and so is `.ts`, which usually is a program.
+- Whether files open there is `general.player`; `folder::play` decides it for the file window, the desktop and the search.
+
+## The browser
+- `lasur --browse [--private] [address]` is a process of its own (`shell/src/browser.rs`). A second call goes to the window that was used last (`WM_COPYDATA`). Private windows are always another process and write nothing down.
+- `platform/pages.rs` is WebView2, hosted as a visual of the compositor, so lists and questions are glass on top of the page. Mouse, pointer and dropped files are passed on by hand; the keyboard belongs to the page, except for the keys in `mine`.
+- `core/web.rs` knows what typed words mean, which hosts are advertising (a short list of our own, not a filter list), and what the browser and the bar say to each other.
+- The browser sends the bar a `Report` whenever something changes: downloads, the page that plays, the first open question. The bar answers with an `Order`. If nobody would see the notch, the browser asks the question itself.
+- Music comes to the notch through Windows like that of any player. WebView2 plays as `msedgewebview2.exe`; `player_target` turns that into a way back to the tab.
+- A page that is closed while it downloads lives on without a tab until it is done; a window that is closed then only hides.
+- Windows learns of the browser only when somebody presses *Open links in Lasur* (`install::offer_browser`); choosing it is up to them.
+- All windows that are not private live in one process and one thread, with one engine and one `Book`. So a tab can go to another window (`hand`) and its page does not load again. `with` means the window whose turn it is (`inside`).
+- A tab that leaves the row gets a window at the pointer (`tear`), and from there Windows moves it (`carry`), with all it does at the edges of the screen. Let go over the tabs of another window it goes in there (`dock`).
+- The bar writes on its window where the notch is at rest (`win::notch`), and the row of tabs leaves that out (`slots`). Notifications and open panels lie over the tabs for the moment; if the tabs moved for them, a click would hit the wrong one.
+- Extensions come from the Chrome Web Store. Lasur fetches the package itself, because the engine only loads unpacked folders (`shell/src/extras.rs`, `core/src/ext.rs`). The key goes into the manifest, so the extension keeps the number it has in the store.
+- Before one is added, its rights are said in plain words. Once a day Lasur looks for newer versions; one that wants more rights than before waits for another yes.
+- The small page of an extension (`Card`) is a page of its own on the glass. The engine takes it for the tab in front, so `ext::bridge` answers `chrome.tabs.query` with the real one.
+- A new tab answers the page that asked for it. If that page is closed first, the answer is dropped (`part`); giving it to a closed page crashes the engine.
+- Pinned extensions (`Book::pins`) have a button beside the address. In a narrow window the address keeps 300 pixels and the last ones are left out; the list still has them all.
+- Not for extensions: the private window, a click without a small page (`action.onClicked`), their keyboard shortcuts, folders of one's own.
+- Left out: sync, importing passwords.
+- `pages_are_shown`, `tabs_can_be_moved`, `music_is_heard_of` and `the_world_is_out_there` drive the real engine on a desktop nobody sees (`cargo test -p smooth-shell browser -- --ignored`).
+
+## Discord calls
+
+A Discord call shows in the notch with its time and has a page there (`State::listening`). It is Discord at the microphone, as the sound system says.
+
+Names, faces, who speaks and the buttons need Discord's own interface on this computer: `core::discord` knows what is said there, `call.rs` holds the line (a named pipe) and buys the key. It asks for an application the user has made at Discord (public client, redirect `http://127.0.0.1`) and for their yes in Discord; that question only comes after a click. The key lies encrypted for this Windows user in `discord.key`. Officially Discord gives these rights to approved applications and their testers only. What Discord says counts more than the microphone.
+
+The wheel over a face, or a click and the slider, sets how loud that one is for the user alone (0–200 %, `SET_USER_VOICE_SETTINGS`); Discord takes it back when Lasur disconnects.
+
+`from_the_first_yes_to_hanging_up` in `call.rs` plays Discord on a pipe of its own. `--render notch-room`, `notch-person` and `notch-crowd` draw the page.
+
+## The file window
+- `lasur --files [path | /select,path]` is a process of its own (`shell/src/files/`), so a shell extension that crashes takes a window with it and not the bar.
+- `pane.rs` is everything without a window (tabs, tree, choosing, undo), `paint.rs` draws it, `mod.rs` is the window, keys, menus and dropping. `core/files.rs` places the files and moves among them.
+- Folders are read and pictures fetched on threads; `platform/folder.rs` reads through the shell, so drives, the bin and the network are folders too.
+- An `Id` holds size and date, so a changed file gets another one. Files are recognised again by their path.
+- Copying, moving and deleting go through `IFileOperation` (`platform/fileops.rs`), which keeps its own notes for undo: outside Explorer there is no "undo" to call.
+- Columns belong to the view of a folder (`View::columns`); none means the standard ones, which give way when the window is narrow. Columns somebody chose keep their widths and can be moved to the side.
+- What is only found inside a file (dimensions, length, title, artists) is read on a thread and only for columns that show it, never for files that still lie in a cloud.
+- Several files get one name and a number (`core::files::numbered`). Numbers that are taken are left out, so that nothing is overwritten on the way.
+- `general.files` decides whether Lasur opens folders there or in Explorer. Other programs still ask Windows and get Explorer.
+- `--render files out.png at=C:\Windows mode=tiles pop=view info` draws it; `a_window_does_what_explorer_does` drives the real window on a desktop nobody sees.
+
 ## Trying things
 
-- `smooth --try` starts beside the taskbar and takes no keys.
-- `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
-- `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
+- `lasur --try` starts beside the taskbar and takes no keys.
+- `lasur --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
+  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `pill-timer`, `update`, `updating`…
+- `lasur --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.
 - `SMOOTH_SCREEN=1` uses that monitor only, counted from 0; `1,2` uses both. `SMOOTH_TEST=1` is for automatic checks: the program takes neither the focus nor the clipboard.
@@ -356,5 +450,4 @@ Every file is written next to the old one and then swapped in, so a power cut le
 ## Left out on purpose
 
 - An assistant to chat with: not before 1.0. It needs keys, a renderer for answers, and a good reason to be in a shell.
-- Updates that install themselves: a shell should not restart in the middle of something.
 - Replacing Win+Tab and virtual desktops: Windows has no public interface for them.

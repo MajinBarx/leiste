@@ -39,7 +39,7 @@ fn shown(path: &str) -> String {
     }
 }
 /// What the file is to be called, with the ending that was not shown. `None` when nothing changes.
-fn full(file: &str, shown: &str, typed: &str) -> Option<String> {
+pub(crate) fn full(file: &str, shown: &str, typed: &str) -> Option<String> {
     let typed: String = typed.chars().filter(|c| !BAD.contains(*c) && !c.is_control()).collect();
     let typed = typed.trim_start().trim_end_matches([' ', '.']);
     (!typed.is_empty() && typed != shown).then(|| format!("{typed}{}", file.strip_prefix(shown).unwrap_or("")))
@@ -47,16 +47,40 @@ fn full(file: &str, shown: &str, typed: &str) -> Option<String> {
 
 /// Ask for a new name at this place on the screen. `tell` is sent the message once there is an answer.
 pub fn ask(path: &str, place: RECT, scale: f32, tell: HWND, message: u32) -> Result<HWND> {
+    let shown = shown(path);
+    // The ending stays when somebody just types.
+    let end = if Path::new(path).is_dir() { None } else { stem(&shown) };
+    open(path, &shown, end, place, scale, true, tell, message)
+}
+/// How far the name goes without its ending.
+pub fn stem(name: &str) -> Option<i32> {
+    Path::new(name).file_stem().map(|s| s.to_string_lossy().encode_utf16().count() as i32)
+}
+/// A box for any text. The message says how it ended: 1 with Enter, 0 with Escape and 3 when somebody
+/// clicked elsewhere. It is 2 whenever something was typed, 4 for the arrow up and 5 for the one down.
+pub fn field(text: &str, select: Option<i32>, place: RECT, scale: f32, centered: bool, tell: HWND, message: u32) -> Result<HWND> {
+    open("", text, select, place, scale, centered, tell, message)
+}
+/// Offer folders while somebody types.
+pub fn complete(e: HWND) {
+    let _ = unsafe { SHAutoComplete(e, SHACF_FILESYS_DIRS | SHACF_AUTOSUGGEST_FORCE_ON) };
+}
+/// What is in an open box.
+pub fn typed(e: HWND) -> String {
+    let mut buf = [0u16; 2048];
+    unsafe { GetWindowTextW(e, &mut buf) };
+    text(&buf)
+}
+#[allow(clippy::too_many_arguments)]
+fn open(path: &str, shown: &str, select: Option<i32>, place: RECT, scale: f32, centered: bool, tell: HWND, message: u32) -> Result<HWND> {
     unsafe {
-        let shown = shown(path);
+        let shown = shown.to_string();
         let root = GetAncestor(tell, GA_ROOT);
-        let style = WS_POPUP | WS_BORDER | WINDOW_STYLE((ES_CENTER | ES_AUTOHSCROLL) as u32);
+        let style = WS_POPUP | WS_BORDER | WINDOW_STYLE((if centered { ES_CENTER } else { ES_LEFT } | ES_AUTOHSCROLL) as u32);
         let (w, h) = (place.right - place.left, place.bottom - place.top);
         let e = CreateWindowExW(WS_EX_TOOLWINDOW, w!("EDIT"), &HSTRING::from(shown.as_str()), style, place.left, place.top, w, h, Some(root), None, None, None)?;
         SendMessageW(e, WM_SETFONT, Some(WPARAM(desk::font(scale).0 as usize)), Some(LPARAM(0)));
-        // The ending stays when somebody just types.
-        let stem = if Path::new(path).is_dir() { None } else { Path::new(&shown).file_stem().map(|s| s.to_string_lossy().encode_utf16().count() as isize) };
-        SendMessageW(e, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(stem.unwrap_or(-1))));
+        SendMessageW(e, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(select.unwrap_or(-1) as isize)));
         ASKED.set(Some(Asked { path: path.into(), shown, tell, message }));
         BEFORE.set(SetWindowLongPtrW(e, GWLP_WNDPROC, proc as *const () as isize));
         let _ = ShowWindow(e, SW_SHOW);
@@ -80,27 +104,33 @@ pub fn rename(h: HWND, path: &str, name: &str) -> Result<()> {
     }
 }
 /// The colours of the box. Windows asks the window it belongs to.
-pub fn colours(w: WPARAM) -> LRESULT {
+pub fn colours(w: WPARAM, dark: bool) -> LRESULT {
+    let (text, back) = if dark { (0xff_ffff, 0x2c_2826) } else { (0x20_1a18, 0xfa_f7f5) };
     unsafe {
         let dc = HDC(w.0 as _);
-        SetTextColor(dc, COLORREF(0xff_ffff));
-        SetBkColor(dc, COLORREF(0x2c_2826));
-        SetDCBrushColor(dc, COLORREF(0x2c_2826));
+        SetTextColor(dc, COLORREF(text));
+        SetBkColor(dc, COLORREF(back));
+        SetDCBrushColor(dc, COLORREF(back));
         LRESULT(GetStockObject(DC_BRUSH).0 as isize)
     }
 }
 
-fn finish(e: HWND, yes: bool) {
+fn finish(e: HWND, how: usize) {
+    let yes = how != 0;
     // Closing the box takes the keys away from it, and leads here again.
     let Some(a) = ASKED.take() else { return };
     unsafe {
-        let mut buf = [0u16; 512];
-        GetWindowTextW(e, &mut buf);
+        let typed = typed(e);
         let font = SendMessageW(e, WM_GETFONT, None, None);
         let _ = DestroyWindow(e);
         let _ = DeleteObject(HGDIOBJ(font.0 as _));
+        if a.path.is_empty() {
+            ANSWER.set(yes.then_some((a.path, typed)));
+            let _ = PostMessageW(Some(a.tell), a.message, WPARAM(how), LPARAM(0));
+            return;
+        }
         let file = Path::new(&a.path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        if let Some(name) = full(&file, &a.shown, &text(&buf)).filter(|_| yes) {
+        if let Some(name) = full(&file, &a.shown, &typed).filter(|_| yes) {
             ANSWER.set(Some((a.path, name)));
             // Not from here: Windows may have a question, and this is in the middle of a change of focus.
             let _ = PostMessageW(Some(a.tell), a.message, WPARAM(0), LPARAM(0));
@@ -111,16 +141,30 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     unsafe {
         match m {
             WM_KEYDOWN if w.0 == VK_RETURN.0 as usize || w.0 == VK_ESCAPE.0 as usize => {
-                finish(h, w.0 == VK_RETURN.0 as usize);
+                finish(h, (w.0 == VK_RETURN.0 as usize) as usize);
                 return LRESULT(0);
+            }
+            // In a line there is nowhere else to go; what is offered below it can be walked through.
+            WM_KEYDOWN if w.0 == VK_UP.0 as usize || w.0 == VK_DOWN.0 as usize => {
+                if let Some((tell, message)) = ASKED.with_borrow(|a| a.as_ref().map(|a| (a.tell, a.message))) {
+                    let _ = PostMessageW(Some(tell), message, WPARAM(if w.0 == VK_UP.0 as usize { 4 } else { 5 }), LPARAM(0));
+                }
             }
             WM_KILLFOCUS => {
                 let at = id(h);
                 let r = CallWindowProcW(std::mem::transmute::<isize, WNDPROC>(BEFORE.get()), h, m, w, l);
-                finish(hwnd(at), true);
+                finish(hwnd(at), 3);
                 return r;
             }
-            WM_CHAR if char::from_u32(w.0 as u32).is_some_and(|c| BAD.contains(c) || matches!(c, '\r' | '\x1b')) => return LRESULT(0),
+            WM_CHAR if matches!(w.0, 13 | 27) => return LRESULT(0),
+            WM_CHAR if ASKED.with_borrow(|a| a.as_ref().is_some_and(|a| !a.path.is_empty())) && char::from_u32(w.0 as u32).is_some_and(|c| BAD.contains(c)) => return LRESULT(0),
+            WM_CHAR | WM_PASTE => {
+                let r = CallWindowProcW(std::mem::transmute::<isize, WNDPROC>(BEFORE.get()), h, m, w, l);
+                if let Some((tell, message)) = ASKED.with_borrow(|a| a.as_ref().filter(|a| a.path.is_empty()).map(|a| (a.tell, a.message))) {
+                    let _ = PostMessageW(Some(tell), message, WPARAM(2), LPARAM(0));
+                }
+                return r;
+            }
             _ => {}
         }
         CallWindowProcW(std::mem::transmute::<isize, WNDPROC>(BEFORE.get()), h, m, w, l)
@@ -145,7 +189,7 @@ mod tests {
     fn a_file_gets_the_name_that_was_typed() {
         use windows::Win32::System::StationsAndDesktops::*;
         const DONE: u32 = WM_APP + 2;
-        let dir = std::env::temp_dir().join(format!("leiste-rename-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lasur-rename-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("Ordner")).unwrap();
         ["a.txt", "b.lnk"].iter().for_each(|f| std::fs::write(dir.join(f), "x").unwrap());
         let at = dir.clone();

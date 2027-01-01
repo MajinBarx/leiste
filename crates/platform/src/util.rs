@@ -35,13 +35,21 @@ pub fn take(p: PWSTR) -> String {
     }
 }
 
-/// `%LOCALAPPDATA%\Leiste`, or `SMOOTH_HOME` for tests and portable use.
+/// `%LOCALAPPDATA%\Lasur`, the folder from before the new name as long as it has not moved, or `SMOOTH_HOME` for tests and portable use.
 pub fn data_dir() -> PathBuf {
     if let Some(p) = std::env::var_os("SMOOTH_HOME") {
         return p.into();
     }
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join(smooth_core::APP)
+    data_in(&base)
+}
+fn data_in(base: &std::path::Path) -> PathBuf {
+    let (new, old) = (base.join(smooth_core::APP), base.join(smooth_core::BEFORE));
+    if !new.exists() && old.exists() {
+        old
+    } else {
+        new
+    }
 }
 
 pub fn now() -> i64 {
@@ -95,6 +103,34 @@ pub fn reg_keys(root: HKEY, path: &str) -> Vec<String> {
         }
     }
     out
+}
+/// The names of the values of a key.
+pub fn reg_names(root: HKEY, path: &str) -> Vec<String> {
+    let mut out = vec![];
+    unsafe {
+        let mut k = HKEY::default();
+        if RegOpenKeyExW(root, &HSTRING::from(path), None, KEY_READ, &mut k).is_ok() {
+            // No value has a longer name.
+            let (mut b, mut n) = (vec![0u16; 16384], 16384);
+            while RegEnumValueW(k, out.len() as u32, Some(PWSTR(b.as_mut_ptr())), &mut n, None, None, None, None).is_ok() {
+                out.push(String::from_utf16_lossy(&b[..n as usize]));
+                n = 16384;
+            }
+            let _ = RegCloseKey(k);
+        }
+    }
+    out
+}
+/// Make a key of the user that lasts until signing out. `false` if it was there before, or cannot be made.
+pub fn reg_mark(path: &str) -> bool {
+    unsafe {
+        let (mut k, mut how) = (HKEY::default(), REG_CREATE_KEY_DISPOSITION::default());
+        let r = RegCreateKeyExW(HKEY_CURRENT_USER, &HSTRING::from(path), None, None, REG_OPTION_VOLATILE, KEY_READ, None, &mut k, Some(&mut how));
+        r.is_ok() && {
+            let _ = RegCloseKey(k);
+            how == REG_CREATED_NEW_KEY
+        }
+    }
 }
 pub fn reg_text(root: HKEY, path: &str, name: &str) -> Option<String> {
     let b = reg_bytes(root, path, name)?;
@@ -250,7 +286,10 @@ pub fn beep(good: bool) {
 
 /// Open anything the shell can open: a path, a link, `ms-settings:` pages.
 pub fn open(target: &str) -> bool {
-    run(target, "", false)
+    if crate::folder::OURS.load(std::sync::atomic::Ordering::Relaxed) && std::path::Path::new(target).is_dir() && crate::folder::window(target, false) {
+        return true;
+    }
+    crate::folder::play(&[target.to_string()]) || run(target, "", false)
 }
 pub fn run(target: &str, args: &str, admin: bool) -> bool {
     let dir = std::path::Path::new(target).parent().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
@@ -261,6 +300,9 @@ pub fn run(target: &str, args: &str, admin: bool) -> bool {
 }
 /// Show a file selected in its folder.
 pub fn reveal(path: &str) {
+    if crate::folder::OURS.load(std::sync::atomic::Ordering::Relaxed) && crate::folder::window(path, true) {
+        return;
+    }
     run("explorer.exe", &format!("/select,\"{path}\""), false);
 }
 
@@ -304,6 +346,33 @@ pub fn sha256(b: &[u8]) -> String {
     let mut sum = [0u8; 32];
     let ok = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, b, &mut sum) }.is_ok();
     sum.iter().filter(|_| ok).map(|b| format!("{b:02x}")).collect()
+}
+/// Bytes nobody can guess.
+pub fn random() -> [u8; 32] {
+    use windows::Win32::Security::Cryptography::*;
+    let mut b = [0u8; 32];
+    let ok = unsafe { BCryptGenRandom(None, &mut b, BCRYPT_USE_SYSTEM_PREFERRED_RNG) }.is_ok();
+    assert!(ok, "Windows has no random numbers");
+    b
+}
+/// Locked so that only this user on this computer can open it.
+pub fn seal(b: &[u8]) -> Option<Vec<u8>> {
+    crypt(b, true)
+}
+pub fn unseal(b: &[u8]) -> Option<Vec<u8>> {
+    crypt(b, false)
+}
+fn crypt(b: &[u8], lock: bool) -> Option<Vec<u8>> {
+    use windows::Win32::Security::Cryptography::*;
+    let (from, mut to) = (CRYPT_INTEGER_BLOB { cbData: b.len() as u32, pbData: b.as_ptr() as *mut u8 }, CRYPT_INTEGER_BLOB::default());
+    unsafe {
+        let quiet = CRYPTPROTECT_UI_FORBIDDEN;
+        let r = if lock { CryptProtectData(&from, None, None, None, None, quiet, &mut to) } else { CryptUnprotectData(&from, None, None, None, None, quiet, &mut to) };
+        r.ok()?;
+        let out = std::slice::from_raw_parts(to.pbData, to.cbData as usize).to_vec();
+        let _ = LocalFree(Some(HLOCAL(to.pbData as _)));
+        Some(out)
+    }
 }
 pub fn file_stem(path: &str) -> String {
     std::path::Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()

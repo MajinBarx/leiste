@@ -9,11 +9,12 @@ use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
 use smooth_core::config::{Bar, Island};
+use smooth_core::discord::Person;
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
 use smooth_core::{rect, Rect};
-use smooth_platform::{alone, audio, clipboard, keys, taskbar, util, wins};
+use smooth_platform::{alone, audio, clipboard, folder, keys, taskbar, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -41,6 +42,8 @@ pub enum Grab {
     Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
+    /// The settings, and where on them the pointer holds them.
+    Settings(f32, f32),
 }
 
 /// Pointer travel that turns a click into a drag.
@@ -176,7 +179,21 @@ impl App {
                 let i = *i;
                 self.drag_island(n, i, x);
             }
+            Grab::Settings(gx, gy) => {
+                let at = (x - gx, y - gy);
+                self.move_settings(n, at);
+            }
             Grab::Window => {}
+        }
+    }
+    fn move_settings(&mut self, n: usize, at: (f32, f32)) {
+        let to = self.screens[n].with(&self.st, self.motion, Slot::Sheet, |cx, s| {
+            let r = crate::layout::moved(cx.ctx, at, (s.rect.w, s.rect.h));
+            let what = s.what.clone();
+            s.update(cx, &what, r, 0, None).map(|()| (r.x, r.y))
+        });
+        if let Some(Ok(to)) = to {
+            self.shown.settings_at = Some(to);
         }
     }
 
@@ -275,6 +292,7 @@ impl App {
         // Whoever has just called the bar is still looking for something, not pointing at it.
         let calling = self.revealed.is_some() && self.screens.iter().any(|s| self.at_edge(s));
         let rest = if calling { 1000 } else { 450 };
+        let notch = self.st.cfg.bar.has_notch();
         let windows = match &spot {
             Some((Act::App(id), _)) if matches!(hit, Some((_, Slot::Bar(_), _))) => self.st.tasks.iter().find(|t| t.id == *id).filter(|t| !t.windows.is_empty()).map(|t| t.id.clone()),
             _ => None,
@@ -294,7 +312,7 @@ impl App {
             if windows.is_none() && spot.as_ref().is_some_and(|s| s.1.is_some()) {
                 self.after(Tick::Tip, rest);
             }
-        } else if self.shown.panel.is_none() && matches!(spot, Some((Act::Open(What::Shot), _))) {
+        } else if self.shown.panel.is_none() && (matches!(spot, Some((Act::Open(What::Shot), _))) || notch && matches!(spot, Some((Act::Toggle(What::Home), _)))) {
             // Long enough for a pointer that only passes by.
             self.after(Tick::Tip, 140);
         } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
@@ -327,8 +345,15 @@ impl App {
         if matches!(s.act, Act::Open(What::Shot)) && self.shown.panel.is_none() {
             return self.open_soft(What::Shot, mon, r);
         }
+        let notch = self.st.cfg.bar.has_notch() && slot == Slot::Bar(Island::Pill);
+        if notch && self.shown.panel.is_none() && matches!(s.act, Act::Toggle(What::Home)) {
+            self.st.tab = self.st.notch_tab();
+            self.prepare(&What::Home);
+            return self.open_soft(What::Home, mon, r);
+        }
         if let Some(t) = s.tip.filter(|t| !t.is_empty()) {
-            if self.soft {
+            // The names of its own buttons do not close the notch.
+            if self.soft && !notch {
                 self.close(false);
             }
             self.shown.tip = Some(Panel { what: What::Tip(t), monitor: mon, from: r });
@@ -358,6 +383,13 @@ impl App {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
                 self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
+            } else if let Some(r) = self.title(n, slot).filter(|r| button == Button::Left && r.contains(x, y)) {
+                if wins::foreground() != h {
+                    self.keep_open(h);
+                }
+                self.set_field(None);
+                win::capture(Some(h));
+                self.grab = Grab::Settings(x - r.x, y - r.y);
             } else {
                 self.set_field(self.home_field());
             }
@@ -396,6 +428,11 @@ impl App {
                 Grab::Press { win: h, slot, place, label: spot.label.clone(), button, x, y, drag: spot.drag.clone(), take: spot.take }
             }
         };
+    }
+    /// What the settings are moved by.
+    fn title(&self, n: usize, slot: Slot) -> Option<Rect> {
+        let s = self.screens[n].surface(slot).filter(|s| matches!(s.what, What::Settings(_)))?;
+        Some(rect(s.rect.x, s.rect.y, s.rect.w, crate::views::settings::TITLE))
     }
     /// What was pressed gives way and lights up at that point; `None` when it is let go.
     fn feel(&mut self, n: usize, slot: Slot, place: Place, at: Option<(f32, f32)>) {
@@ -480,6 +517,8 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => self.drop_window(),
+            // Where it can be clicked is only worked out again now.
+            Grab::Settings(..) => self.dirty |= topic::VIEW,
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -511,6 +550,7 @@ impl App {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
             }
+            Grab::Settings(..) => self.dirty |= topic::VIEW,
             Grab::Text(..) => {}
         }
     }
@@ -536,6 +576,8 @@ impl App {
                 let _ = self.to.audio.send(audio::Cmd::Session(exe.clone(), v));
                 self.dirty |= topic::SOUND;
             }
+            // In the middle everybody is as loud as they are.
+            Slide::Person(id) => self.person_to(id, (v * Person::LOUDEST as f32).round() as u32),
             Slide::Brightness(m) => {
                 for x in self.st.screens.iter_mut().filter(|x| x.monitor == *m) {
                     x.level = v;
@@ -556,6 +598,19 @@ impl App {
             Slide::Refraction => self.set(|c| c.look.refraction = v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
+    }
+    /// In steps of five, which makes the normal 100 easy to hit.
+    fn person_to(&mut self, id: &str, volume: u32) {
+        let volume = ((volume + 2) / 5 * 5).min(Person::LOUDEST);
+        let Some(p) = self.st.voice.person(id) else { return };
+        if (p.volume, p.hushed) == (volume, false) {
+            return;
+        }
+        (p.volume, p.hushed) = (volume, false);
+        if let Some(d) = &self.discord {
+            let _ = d.send(crate::call::Cmd::Person(id.into(), volume, false));
+        }
+        self.dirty |= topic::PRIVACY | topic::VIEW;
     }
     fn slide_end(&mut self, s: &Slide) {
         // A song is moved once, when the finger lifts.
@@ -610,7 +665,17 @@ impl App {
     fn wheel(&mut self, h: isize, delta: i32, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
-        let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
+        let Some((slot, place)) = self.screens[n].hit(&self.st, x, y) else { return };
+        // Over a face in the call it is for that one alone.
+        if let Some(Act::Person(Some(id))) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, _)| s.alt.clone()) {
+            self.turned += delta;
+            let steps = self.turned / 60;
+            self.turned -= steps * 60;
+            if let Some(v) = self.st.voice.person(&id).map(|p| p.volume).filter(|_| steps != 0) {
+                self.person_to(&id, v.saturating_add_signed(steps * 5));
+            }
+            return;
+        }
         let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
         if bar {
             // Fine wheels send many small steps.
@@ -651,6 +716,7 @@ impl App {
         match self.panel()? {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
+            What::Tasks => Some(Field::Tasks),
             _ => None,
         }
     }
@@ -805,7 +871,7 @@ impl App {
             VK_ESCAPE if menu => return self.close_menu(),
             VK_ESCAPE => {
                 match self.st.field {
-                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {
+                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Tasks) => {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);
@@ -1112,15 +1178,15 @@ impl App {
     fn native(&mut self, k: VIRTUAL_KEY, shift: bool) {
         let program = match k {
             VK_L => return util::session::lock(),
-            VK_UP | VK_DOWN => return wins::resize(wins::foreground(), k == VK_UP),
-            VK_LEFT | VK_RIGHT => {
+            VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT => {
                 let h = wins::foreground();
-                return util::thread("half", move || wins::half(h, k == VK_LEFT));
+                return util::thread("snap", move || wins::snap(h, k, shift));
             }
             VK_S if shift => "ms-screenclip:",
             VK_G => "ms-gamebar:",
             VK_I => "ms-settings:",
             VK_P => "DisplaySwitch.exe",
+            VK_E if self.st.cfg.general.files => return util::thread("open", || _ = folder::window("", false)),
             // Without Explorer its name alone would start all of it.
             VK_E if alone::on() => {
                 return util::thread("open", || {
@@ -1262,7 +1328,7 @@ impl App {
                 };
                 // It may come after the stash, which opens on the way over the pill.
                 if let Some(r) = button.filter(|_| self.shown.panel.is_none() || self.soft && self.panel() != Some(&What::Folder)) {
-                    let from = if self.st.cfg.bar.floating_panels { Some(r) } else { self.screens[n].island(Island::Pill) };
+                    let from = if crate::overlay::floats(&self.st, &What::Folder) { Some(r) } else { self.screens[n].island(Island::Pill) };
                     self.open_soft(What::Folder, self.screens[n].m.id, from.unwrap_or(r));
                 }
                 let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
@@ -1279,7 +1345,8 @@ impl App {
     }
     pub fn dropped(&mut self, _h: isize, files: Vec<String>, text: Option<String>) {
         use smooth_core::stash::StashKind;
-        if !files.is_empty() && self.panel() == Some(&What::Folder) {
+        let folder = self.panel() == Some(&What::Folder) || self.panel() == Some(&What::Home) && self.st.cfg.bar.has_notch() && self.st.tab == Tab::Folder;
+        if !files.is_empty() && folder {
             self.set(|c| files.iter().for_each(|f| c.bar.in_folder(f, true)));
         } else if !files.is_empty() {
             self.keep(StashKind::Files(files));

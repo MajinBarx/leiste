@@ -90,7 +90,7 @@ fn recent(st: &State) -> usize {
     }
 }
 
-fn tile(ui: &mut Ui, r: Rect, id: &str) {
+pub(super) fn tile(ui: &mut Ui, r: Rect, id: &str) {
     named(ui, r, id, &ui.st.app_name(id), Act::Launch(id.into()), Menu::StartApp(id.into()));
 }
 pub fn named(ui: &mut Ui, r: Rect, id: &str, name: &str, act: Act, menu: Menu) {

@@ -1,6 +1,6 @@
 /target/
 *.pdb
 /out/
-/leiste.exe
-/leiste-*.png
-/leiste-*.jpg
+/lasur.exe
+/lasur-*.png
+/lasur-*.jpg

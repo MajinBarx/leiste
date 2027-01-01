@@ -30,6 +30,7 @@ pub enum Msg {
     Screens(Vec<os::power::Screen>),
     Schemes((Option<os::power::Mode>, Vec<os::power::Plan>)),
     InUse(os::privacy::InUse),
+    Voice(crate::call::Say),
     Notes(os::notify::Event),
     Tray(os::tray::Event),
     Windows(os::wins::Change),
@@ -288,10 +289,11 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, shot: bool) -> Option<Copied> {
 pub struct StatsAsk {
     pub disks: bool,
     pub disk_activity: bool,
-    pub top: Option<bool>,
+    pub heat: bool,
+    pub top: Option<(usize, bool)>,
 }
 
-/// Measures the computer when asked: `Some(true)` also lists what takes the most memory, `Some(false)` processor.
+/// Measures the computer when asked: `top` also lists so many programs, by memory or by processor.
 pub fn stats(link: &Link) -> Sender<StatsAsk> {
     let (tx, rx) = channel::<StatsAsk>();
     let link = link.clone();
@@ -301,9 +303,9 @@ pub fn stats(link: &Link) -> Sender<StatsAsk> {
             while let Ok(next) = rx.try_recv() {
                 ask = next;
             }
-            let now = s.sample(ask.disks, ask.disk_activity);
+            let now = s.sample(ask.disks, ask.disk_activity, ask.heat);
             let list = match ask.top {
-                Some(m) => Some(s.top(6, m)),
+                Some((n, memory)) => Some(s.top(n, memory)),
                 None => {
                     s.clear_top();
                     None
@@ -323,6 +325,7 @@ pub fn apps(link: &Link) {
         // Quick to read, so the bar does not wait for the list of apps to have its pins.
         link.send(Msg::Pins(os::apps::taskbar_pins()));
         let mut v = os::apps::installed();
+        v.push(os::apps::App { id: smooth_core::tasks::BROWSER.into(), name: "Lasur Browser".into(), ..Default::default() });
         for g in os::apps::steam() {
             // Keep the Start shortcut and let the manifest supply the game folder.
             if let Some(a) = v.iter_mut().find(|a| smooth_core::tasks::same_steam_game(&a.id, &a.name, &g.id, &g.name)) {
@@ -368,11 +371,13 @@ pub fn uninstall(link: &Link, a: os::apps::App) {
         link.send(Msg::Uninstalled(a.id, a.name, done));
     });
 }
-pub fn describe(link: &Link, exe: String) {
+pub fn describe(link: &Link, programs: Vec<String>) {
     let link = link.clone();
-    thread("name", move || {
-        let name = os::wins::describe(&exe);
-        link.send(Msg::Name(exe, name));
+    thread("names", move || {
+        for exe in programs {
+            let name = os::wins::describe(&exe);
+            link.send(Msg::Name(exe, name));
+        }
     });
 }
 pub fn recent(link: &Link) {

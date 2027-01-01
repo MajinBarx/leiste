@@ -87,7 +87,7 @@ pub fn setup(ui: &mut Ui, there: Option<String>) {
     let mut top = a.cut_top(62.0);
     ui.icon_button(rect(top.right() - 26.0, top.y - 4.0, 30.0, 30.0), g::CLOSE, tr("Close"), Act::Close);
     mark(ui, top.cut_left(44.0).center(44.0, 44.0).offset(0.0, -9.0));
-    ui.text(tr("Install Leiste"), a.cut_top(36.0), 26.0, 600, c.text);
+    ui.text(tr("Install Lasur"), a.cut_top(36.0), 26.0, 600, c.text);
     let version = env!("CARGO_PKG_VERSION");
     let line = there.map_or(String::new(), |v| format!(" · {}", tr("You have {}").replace("{}", &v)));
     ui.text(&format!("{} {version}{line}", tr("Version")), a.cut_top(24.0), 13.5, 400, c.dim);

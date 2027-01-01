@@ -40,7 +40,7 @@ mod tests {
     use super::*;
     #[test]
     fn spaces_only_between_words() {
-        assert_eq!(joined("画 面 の 文 字 Leiste 0.8 で す"), "画面の文字 Leiste 0.8 です");
+        assert_eq!(joined("画 面 の 文 字 Lasur 0.8 で す"), "画面の文字 Lasur 0.8 です");
         assert_eq!(joined("안녕 하세요 a b"), "안녕 하세요 a b");
     }
     #[test]

@@ -3,7 +3,7 @@
 //! The shape is five numbers in one property set. Springs run on those numbers inside the
 //! compositor, and everything else is an expression of them, so no part can lag behind another.
 use crate::effect::Effect;
-use crate::gfx::Gfx;
+use crate::gfx::{Gfx, Layer};
 use smooth_motion::{Animated, Spring};
 use smooth_shapes::color::{Color, Palette};
 use smooth_shapes::{rect, Rect};
@@ -37,6 +37,7 @@ pub enum Backdrop {
     Solid,
 }
 
+#[derive(Clone)]
 pub struct GlassStyle {
     pub backdrop: Backdrop,
     pub shadow: CompositionNineGridBrush,
@@ -80,6 +81,21 @@ fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32) -> Vec<u8> {
     out
 }
 
+/// A square corner minus a quarter of a circle, dark at the top on the side of the glass.
+fn ear_pixels(n: u32, left: bool, col: Color) -> Vec<u8> {
+    let q = |v: f32| (v * 255.0).round() as u8;
+    let mut out = Vec::with_capacity((n * n * 4) as usize);
+    for y in 0..n {
+        for x in 0..n {
+            let x = if left { x } else { n - 1 - x };
+            let d = (x as f32 + 0.5).hypot(n as f32 - y as f32 - 0.5) - n as f32;
+            let a = (d + 0.5).clamp(0.0, 1.0);
+            out.extend_from_slice(&[q(col.b * a), q(col.g * a), q(col.r * a), q(a)]);
+        }
+    }
+    out
+}
+
 /// Where a piece of glass is, in physical pixels of its overlay. `ax`/`ay` say which point of it
 /// stays put while it grows: `(0.5, 1.0)` is the middle of the bottom edge.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -104,6 +120,10 @@ pub struct Glass {
     /// Not clipped; its origin is the overlay's origin too.
     pub above: ContainerVisual,
     anchor: Cell<(f32, f32)>,
+    /// How far it goes on above the edge of the screen it hangs from, so that only its lower corners are round.
+    hang: Cell<f32>,
+    /// Where it meets that edge: two small corners that curve the other way.
+    ears: RefCell<Vec<Layer>>,
     values: RefCell<[Animated; 5]>,
     visible: Cell<bool>,
     pressed: Cell<bool>,
@@ -185,6 +205,8 @@ impl Glass {
             content,
             above,
             anchor: Cell::new((0.0, 0.0)),
+            hang: Cell::new(0.0),
+            ears: RefCell::new(vec![]),
             values: RefCell::new([Animated::new(0.0); 5]),
             visible: Cell::new(false),
             pressed: Cell::new(false),
@@ -202,6 +224,30 @@ impl Glass {
         v.StartAnimation(h!("Size"), &self.expr(h!("Vector2(g.w, g.h)"))?)?;
         self.backdrop.Parent()?.Children()?.InsertAbove(&v, &self.backdrop)?;
         self.frost.replace(Some(v));
+        Ok(())
+    }
+    /// For glass that hangs from the upper edge of the screen. Call it before anything else.
+    pub fn hang(&self, by: f32) {
+        self.hang.set(by);
+    }
+    /// Paint the corners at the edge of the screen.
+    fn ears(&self, size: f32, col: Color) -> Result<()> {
+        let kids = self.root.Children()?;
+        for old in self.ears.take() {
+            kids.Remove(&old.visual)?;
+        }
+        let n = size.round().max(1.0) as u32;
+        let mut both = vec![];
+        for left in [true, false] {
+            let l = self.gfx.layer()?;
+            let px = ear_pixels(n, left, col);
+            l.paint(n as f32, n as f32, 1.0, |p| p.raw(n, n, &px))?;
+            let x = if left { format!("g.px - g.w * g.ax - {n}") } else { "g.px + g.w * (1 - g.ax)".into() };
+            l.visual.StartAnimation(h!("Offset"), &self.expr(&HSTRING::from(format!("Vector3({x}, 0, 0)")))?)?;
+            kids.InsertAtTop(&l.visual)?;
+            both.push(l);
+        }
+        self.ears.replace(both);
         Ok(())
     }
     /// A formula in which `g` is the shape.
@@ -276,6 +322,10 @@ impl Glass {
         rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.7)))?)?;
         self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
 
+        if self.hang.get() > 0.0 {
+            // Only black flows into the edge of the screen: painted corners would stand out beside glass.
+            self.ears(s.shadow_reach * 0.3, if p.tint.0.a < 1.0 { p.solid.alpha(0.0) } else { p.solid })?;
+        }
         self.shadow.SetBrush(&s.shadow)?;
         let r = s.shadow_reach;
         self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
@@ -331,14 +381,15 @@ impl Glass {
     /// edge the content stays on that edge and is only uncovered.
     pub fn pin(&self, v: &ContainerVisual, w: f32, h: f32) -> Result<()> {
         v.SetSize(Vector2 { X: w, Y: h })?;
-        let x = self.gfx.compositor.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3(g.px - {w} * g.ax, g.py - {h} * g.ay, 0)")))?;
+        let x = self.gfx.compositor.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3(g.px - {w} * g.ax, g.py - {h} * g.ay + {}, 0)", self.hang.get())))?;
         x.SetReferenceParameter(h!("g"), &self.props)?;
         v.StartAnimation(h!("Offset"), &x)
     }
 
     fn numbers(&self, s: Shape) -> [f32; 5] {
-        let (ax, ay) = self.anchor.get();
-        [s.rect.x + s.rect.w * ax, s.rect.y + s.rect.h * ay, s.rect.w, s.rect.h, s.radius]
+        let ((ax, ay), up) = (self.anchor.get(), self.hang.get());
+        let (y, h) = (s.rect.y - up, s.rect.h + up);
+        [s.rect.x + s.rect.w * ax, y + h * ay, s.rect.w, h, s.radius]
     }
 
     /// Change the resting point without moving anything.
@@ -372,13 +423,15 @@ impl Glass {
         let v = self.values.borrow();
         let [px, py, w, h, r] = [0, 1, 2, 3, 4].map(|i| v[i].value(now));
         let (ax, ay) = self.anchor.get();
-        Shape { rect: rect(px - w * ax, py - h * ay, w, h), radius: r }
+        let up = self.hang.get();
+        Shape { rect: rect(px - w * ax, py - h * ay + up, w, h - up), radius: r }
     }
     pub fn target(&self) -> Shape {
         let v = self.values.borrow();
         let [px, py, w, h, r] = [0, 1, 2, 3, 4].map(|i| v[i].target());
         let (ax, ay) = self.anchor.get();
-        Shape { rect: rect(px - w * ax, py - h * ay, w, h), radius: r }
+        let up = self.hang.get();
+        Shape { rect: rect(px - w * ax, py - h * ay + up, w, h - up), radius: r }
     }
     /// How long until nothing of it is more than a pixel from where it belongs.
     pub fn left(&self, now: Instant) -> Duration {
@@ -404,7 +457,8 @@ impl Glass {
     }
     /// Give way a little under the finger.
     pub fn press(&self, down: bool, on: Option<Spring>) -> Result<()> {
-        if self.pressed.replace(down) == down {
+        // What hangs from the edge would come off it.
+        if self.hang.get() > 0.0 || self.pressed.replace(down) == down {
             return Ok(());
         }
         let r = self.target().rect;
@@ -556,4 +610,18 @@ pub fn scale(v: &impl Interface, from: Option<f32>, to: f32, on: Option<Spring>,
 /// Quick start, long soft landing.
 pub fn ease(c: &Compositor) -> Result<CubicBezierEasingFunction> {
     c.CreateCubicBezierEasingFunction(Vector2 { X: 0.16, Y: 1.0 }, Vector2 { X: 0.3, Y: 1.0 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn ears_are_full_at_the_glass_and_empty_away_from_it() {
+        let n = 12;
+        let alpha = |left: bool, x: u32, y: u32| ear_pixels(n, left, Color::BLACK)[((y * n + x) * 4 + 3) as usize];
+        for (left, inner, outer) in [(true, n - 1, 0), (false, 0, n - 1)] {
+            assert_eq!(alpha(left, inner, 0), 255);
+            assert_eq!(alpha(left, outer, n - 1), 0);
+        }
+    }
 }

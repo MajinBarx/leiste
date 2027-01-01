@@ -1,11 +1,13 @@
 //! Windows and their messages. A window procedure only writes down what happened; the program
 //! reads it later, so nothing is ever called back in the middle of something else.
+use smooth_core::web::{Order, Report};
 use smooth_platform::util::{hwnd, id};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::*;
 use windows::Win32::System::RemoteDesktop::*;
@@ -67,6 +69,8 @@ pub enum Ev {
     Drop(isize, Vec<String>, Option<String>),
     /// A screen reader or another tool wants something from the place with this number.
     Ask(isize, usize, crate::uia::Ask),
+    /// One of our browsers has something to tell.
+    Web(Box<Report>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +85,7 @@ thread_local! {
     static HIGH: Cell<u16> = const { Cell::new(0) };
     static CALLED: Cell<bool> = const { Cell::new(false) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
+    static ASKS: Cell<bool> = const { Cell::new(false) };
     static IDS: Cell<[u32; 3]> = const { Cell::new([0; 3]) };
 }
 
@@ -241,6 +246,15 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 // This is what gives the window the keyboard.
                 return DefWindowProcW(h, m, w, l);
             }
+            WM_COPYDATA if l.0 != 0 => {
+                let d = &*(l.0 as *const COPYDATASTRUCT);
+                if d.dwData != WEB || d.lpData.is_null() || d.cbData > 1 << 20 {
+                    return LRESULT(0);
+                }
+                let Ok(r) = serde_json::from_slice::<Report>(std::slice::from_raw_parts(d.lpData as *const u8, d.cbData as usize)) else { return LRESULT(0) };
+                push(Ev::Web(Box::new(r)));
+                return LRESULT(ASKS.get() as isize);
+            }
             WM_CLIPBOARDUPDATE => push(Ev::Clipboard),
             WM_SETTINGCHANGE => push(Ev::Settings(w.0 as u32)),
             WM_DISPLAYCHANGE | WM_DPICHANGED => push(Ev::Display),
@@ -297,6 +311,76 @@ pub fn register() -> Result<()> {
             }
         }
         Ok(())
+    }
+}
+
+/// Marks what a browser sends.
+const WEB: usize = 0x1a5b;
+/// From a browser to the bar that uses the same data. Says whether questions are asked there.
+pub fn report(r: &Report) -> bool {
+    let Ok(text) = serde_json::to_vec(r) else { return false };
+    unsafe {
+        let Ok(h) = FindWindowW(HOST, &home()) else { return false };
+        let data = COPYDATASTRUCT { dwData: WEB, cbData: text.len() as u32, lpData: text.as_ptr() as _ };
+        let mut out = 0usize;
+        SendMessageTimeoutW(h, WM_COPYDATA, WPARAM(0), LPARAM(&data as *const _ as isize), SMTO_ABORTIFHUNG, 500, Some(&mut out)).0 != 0 && out == 1
+    }
+}
+/// Whether the bar can ask questions for a browser just now.
+pub fn asks(yes: bool) {
+    ASKS.set(yes);
+}
+/// From the bar to a browser.
+pub fn order(h: isize, o: Order, about: u32) {
+    unsafe {
+        let mut name = [0u16; 32];
+        let n = GetClassNameW(hwnd(h), &mut name) as usize;
+        if name[..n] == *crate::browser::CLASS.as_wide() {
+            let mut pid = 0;
+            GetWindowThreadProcessId(hwnd(h), Some(&mut pid));
+            let _ = AllowSetForegroundWindow(pid);
+            let _ = PostMessageW(Some(hwnd(h)), crate::browser::ORDER, WPARAM(o as usize), LPARAM(about as isize));
+        }
+    }
+}
+
+const NOTCH: PCWSTR = w!("LasurNotch");
+/// From where to where the notch goes, and how far down, in pixels of its screen.
+pub fn pack(left: u16, right: u16, down: u16) -> usize {
+    left as usize | (right as usize) << 16 | (down as usize) << 32
+}
+/// Write on the window of the bar where the notch is, and tell the browsers.
+pub fn notch(show: isize, at: usize) {
+    unsafe {
+        let _ = SetPropW(hwnd(show), NOTCH, Some(HANDLE(at as _)));
+        let mut h = HWND::default();
+        while let Ok(next) = FindWindowExW(None, Some(h), crate::browser::CLASS, None) {
+            h = next;
+            let _ = PostMessageW(Some(h), crate::browser::NOTCH, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+/// From where to where the notch hangs over the first `high` pixels of this window.
+pub fn notch_over(of: HWND, high: i32) -> Option<(i32, i32)> {
+    unsafe {
+        let mut o = POINT::default();
+        let _ = ClientToScreen(of, &mut o);
+        let mut h = HWND::default();
+        while let Ok(next) = FindWindowExW(None, Some(h), CLASS, None) {
+            h = next;
+            let (at, mut r) = (GetPropW(h, NOTCH).0 as usize, RECT::default());
+            if at == 0 || GetWindowRect(h, &mut r).is_err() {
+                continue;
+            }
+            let [left, right, down] = [at, at >> 16, at >> 32].map(|v| (v & 0xffff) as i32);
+            let (left, right) = (r.left + left, r.left + right);
+            let mut c = RECT::default();
+            let _ = GetClientRect(of, &mut c);
+            if o.y < r.top + down && o.y + high > r.top && o.x < right && o.x + c.right > left {
+                return Some((left - o.x, right - o.x));
+            }
+        }
+        None
     }
 }
 

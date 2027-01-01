@@ -132,6 +132,10 @@ pub struct General {
     pub clock: Clock,
     pub week_starts_monday: bool,
     pub welcomed: bool,
+    /// Folders open in our own windows.
+    pub files: bool,
+    /// Videos, music and pictures open in our own player.
+    pub player: bool,
     /// Ask GitHub for new versions.
     pub updates: bool,
     /// Install them without being asked.
@@ -174,6 +178,12 @@ fn known<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Island>, D::Error
 #[serde(default)]
 pub struct Bar {
     pub edge: Edge,
+    /// The pill hangs from the upper edge of the screen and opens when pointed at.
+    pub notch: bool,
+    /// The notch is made of the same glass as the rest, not black.
+    pub notch_glass: bool,
+    /// Everything but the notch is black instead of glass.
+    pub black: bool,
     #[serde(deserialize_with = "known")]
     pub order: Vec<Island>,
     pub all_screens: bool,
@@ -219,6 +229,10 @@ impl Bar {
 }
 
 impl Bar {
+    /// With the bar itself at the top there is no room for a notch.
+    pub fn has_notch(&self) -> bool {
+        self.notch && self.edge == Edge::Bottom
+    }
     /// Put something in the folder, or take it out again.
     pub fn in_folder(&mut self, item: &str, on: bool) {
         // Windows does not tell paths apart by their case.
@@ -288,6 +302,8 @@ pub struct Games {
 pub struct Feeds {
     pub calendars: Vec<String>,
     pub clipboard: bool,
+    /// The number of the user's own application at Discord, for the names in a call.
+    pub discord: String,
 }
 
 impl Default for General {
@@ -306,6 +322,8 @@ impl Default for General {
             clock: Clock::Auto,
             week_starts_monday: true,
             welcomed: false,
+            files: true,
+            player: true,
             updates: true,
             auto_update: true,
             alone_minutes: 15,
@@ -358,6 +376,9 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
+            notch: true,
+            notch_glass: false,
+            black: false,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
@@ -407,7 +428,7 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { calendars: vec![], clipboard: true }
+        Self { calendars: vec![], clipboard: true, discord: String::new() }
     }
 }
 

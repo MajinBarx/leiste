@@ -29,7 +29,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
-            Island::Wallpaper => (440.0, 460.0f32.min(max)),
+            Island::Wallpaper => (440.0, 500.0f32.min(max)),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
                 (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0).min(max))
@@ -72,7 +72,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             top(ui, a, true);
         }
         Island::Cpu => {
-            title(ui, &mut a, tr("Processor"), "");
+            title(ui, &mut a, tr("Processor"), &st.stats.heat.map(|t| degrees(st, t)).unwrap_or_default());
             let mut r = a.cut_top(80.0);
             a.cut_top(12.0);
             ui.card(r);
@@ -133,6 +133,10 @@ pub fn draw(ui: &mut Ui, w: &What) {
             let foot = a.cut_bottom(34.0);
             a.cut_bottom(10.0);
             ui.button(foot, None, tr("Personalisation"), Kind::Normal, Act::Url("ms-settings:personalization-background".into()));
+            if st.wall_screens.len() > 1 {
+                which_screen(ui, a.cut_top(92.0));
+                a.cut_top(10.0);
+            }
             ui.out.body = Some((a, st.wallpapers.len().div_ceil(3) as f32 * 88.0));
         }
         Island::Apps => {
@@ -155,6 +159,35 @@ pub fn draw(ui: &mut Ui, w: &What) {
     }
 }
 
+/// Rectangles as large as they can be in the middle of another, all to the same scale.
+fn fit(all: &[Rect], into: Rect) -> Vec<Rect> {
+    let edge = |f: fn(&Rect) -> f32, pick: fn(f32, f32) -> f32| all.iter().map(f).reduce(pick).unwrap_or(0.0);
+    let (x, y) = (edge(|r| r.x, f32::min), edge(|r| r.y, f32::min));
+    let (w, h) = (edge(|r| r.right(), f32::max) - x, edge(|r| r.bottom(), f32::max) - y);
+    let k = (into.w / w.max(1.0)).min(into.h / h.max(1.0));
+    let (left, top) = (into.cx() - w * k / 2.0, into.cy() - h * k / 2.0);
+    all.iter().map(|r| rect(left + (r.x - x) * k, top + (r.y - y) * k, r.w * k, r.h * k)).collect()
+}
+/// All screens, or one of them, standing as they do on the desk.
+fn which_screen(ui: &mut Ui, r: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    ui.card(r);
+    let mut q = r.inset(12.0, 8.0);
+    let all = tr("All screens");
+    let w = (ui.p.measure(all, 13.0, 600) + 28.0).min(q.w * 0.5);
+    let kind = if st.wall_for.is_none() { Kind::Primary } else { Kind::Normal };
+    ui.button(q.cut_left(w).center(w, 34.0), None, all, kind, Act::WallpaperFor(None)).role = Role::Radio(st.wall_for.is_none());
+    q.cut_left(12.0);
+    let places: Vec<Rect> = st.wall_screens.iter().map(|s| s.1).collect();
+    for (n, ((id, _), r)) in st.wall_screens.iter().zip(fit(&places, q)).enumerate() {
+        let r = r.inset(1.5, 1.5);
+        let on = st.wall_for.is_none_or(|s| s == *id);
+        ui.p.fill(r, 6.0, if on { c.accent } else { c.track });
+        ui.center(&(n + 1).to_string(), r, 13.0, 600, if on { c.on_accent } else { c.text });
+        ui.spot(r, &tr("Screen {}").replace("{}", &(n + 1).to_string()), 6.0, Act::WallpaperFor(Some(*id))).role = Role::Radio(st.wall_for == Some(*id));
+    }
+}
+
 fn big(ui: &mut Ui, a: &mut Rect, v: f32, what: &str) {
     let c = ui.c;
     let r = a.cut_top(80.0);
@@ -169,7 +202,7 @@ fn big(ui: &mut Ui, a: &mut Rect, v: f32, what: &str) {
 }
 
 /// Small loads with a digit after the point, or everything would be 0%.
-fn share(v: f32) -> String {
+pub fn share(v: f32) -> String {
     let p = v * 100.0;
     let s = if p < 9.95 { format!("{p:.1}") } else { format!("{p:.0}") };
     smooth_core::i18n::percent(if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s })
@@ -387,6 +420,12 @@ pub fn body(ui: &mut Ui, w: &What) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn screens_stand_as_on_the_desk() {
+        let two = [rect(0.0, 0.0, 2560.0, 1440.0), rect(0.0, -1440.0, 2560.0, 1440.0)];
+        let r = fit(&two, rect(10.0, 20.0, 300.0, 72.0));
+        assert_eq!((r[0], r[1]), (rect(128.0, 56.0, 64.0, 36.0), rect(128.0, 20.0, 64.0, 36.0)));
+    }
 
     fn example() -> State {
         let mut st = State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

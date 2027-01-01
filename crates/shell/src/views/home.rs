@@ -6,6 +6,7 @@ use smooth_compose::Align;
 use smooth_core::date::{clock, countdown, minutes};
 use smooth_core::i18n::{capital, long_date, tr, weekday_short};
 use smooth_core::stash::StashKind;
+use smooth_core::web::{Order, Stage};
 use smooth_core::{rect, Rect};
 
 const W: f32 = 456.0;
@@ -14,14 +15,14 @@ const LIST: f32 = 186.0;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
-    [(h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
+    [(h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes), (st.loads().next().is_some(), Tab::Loads)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
 }
 /// The tab on show; the chosen one may have been switched off.
 fn tab(st: &State) -> Option<Tab> {
     let t = tabs(st);
     t.iter().copied().find(|x| *x == st.tab).or(t.first().copied())
 }
-fn weeks(st: &State) -> usize {
+pub(super) fn weeks(st: &State) -> usize {
     if !st.month {
         return 1;
     }
@@ -38,6 +39,10 @@ fn agenda_height(st: &State) -> f32 {
     }
 }
 
+pub(super) fn calendar_height(st: &State) -> f32 {
+    34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0
+}
+
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
@@ -51,7 +56,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
         y += 36.0 + 10.0 + LIST + 10.0;
     }
     if h.calendar {
-        y += 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
+        y += calendar_height(st) + PAD - 4.0;
     }
     (W, y.min(ctx.h - 24.0))
 }
@@ -62,15 +67,7 @@ pub fn draw(ui: &mut Ui) {
     let mut a = ui.p.area().inset(PAD, PAD);
     let mut head = a.cut_top(50.0);
     a.cut_top(12.0);
-    let set = head.cut_right(36.0);
-    ui.icon_button(set.center(34.0, 34.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
-    if let Some(r) = st.update.newer() {
-        let b = head.cut_right(36.0).center(30.0, 30.0);
-        ui.p.fill(b, 15.0, c.accent.alpha(0.18));
-        ui.p.icon(g::DOWNLOAD, b, 14.0, c.accent);
-        ui.spot(b, &tr("Update to {}").replace("{}", &r.version.to_string()), 15.0, Act::Open(What::Update));
-        head.cut_right(8.0);
-    }
+    corner(ui, &mut head);
     let time = st.clock(minutes(st.now));
     let w = ui.p.measure(&time, 30.0, 600) + 6.0;
     ui.right(&time, head.cut_right(w), 30.0, 600, c.text);
@@ -93,15 +90,39 @@ pub fn draw(ui: &mut Ui) {
                 let (name, n) = match t {
                     Tab::Stash => (tr("Stash"), 0),
                     Tab::Todo => (tr("To do"), st.todos.iter().filter(|t| !t.done).count()),
-                    Tab::Notes => (tr("Notifications"), st.unread()),
+                    Tab::Loads => (tr("Downloads"), 0),
+                    _ => (tr("Notifications"), st.unread()),
                 };
                 (if n > 0 { format!("{name}  {n}") } else { name.to_string() }, t == on, Act::Tab(t))
             })
             .collect();
         ui.segments(a.cut_top(36.0), &items);
         a.cut_top(10.0);
-        let mut list = a.cut_top(LIST);
+        list(ui, on, a.cut_top(LIST));
         a.cut_top(10.0);
+    }
+    if h.calendar {
+        calendar(ui, a);
+    }
+}
+
+/// The settings, and a new version if there is one.
+pub(super) fn corner(ui: &mut Ui, head: &mut Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let set = head.cut_right(36.0);
+    ui.icon_button(set.center(34.0, 34.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
+    if let Some(r) = st.update.newer() {
+        let b = head.cut_right(36.0).center(30.0, 30.0);
+        ui.p.fill(b, 15.0, c.accent.alpha(0.18));
+        ui.p.icon(g::DOWNLOAD, b, 14.0, c.accent);
+        ui.spot(b, &tr("Update to {}").replace("{}", &r.version.to_string()), 15.0, Act::Open(What::Update));
+        head.cut_right(8.0);
+    }
+}
+
+pub(super) fn list(ui: &mut Ui, on: Tab, mut list: Rect) {
+    let st = ui.st;
+    {
         if on == Tab::Todo {
             ui.field(list.cut_bottom(36.0), Field::Todo, tr("Add a to-do"), Some(g::ADD), 13.0);
             list.cut_bottom(6.0);
@@ -116,28 +137,30 @@ pub fn draw(ui: &mut Ui) {
                     let b = rect(list.cx() - 80.0, list.bottom() - 44.0, 160.0, 32.0);
                     ui.button(b, None, tr("Open settings"), Kind::Normal, Act::Url("ms-settings:privacy-notifications".into()));
                 }
-                Tab::Notes => ui.empty(list, g::BELL, tr("No notifications"), tr("Enjoy the quiet")),
+                _ => ui.empty(list, g::BELL, tr("No notifications"), tr("Enjoy the quiet")),
             }
         } else {
-            let extra = if on == Tab::Todo { 0.0 } else { 34.0 };
+            let extra = if matches!(on, Tab::Todo | Tab::Loads) { 0.0 } else { 34.0 };
             ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
         }
     }
-    if h.calendar {
-        calendar(ui, a);
-    }
 }
 
-fn player_target(st: &State, source: &str) -> Option<Act> {
+pub(crate) fn player_target(st: &State, source: &str) -> Option<Act> {
     if source.is_empty() {
         return None;
+    }
+    // The engine plays under a name of its own.
+    let web = st.web.iter().find(|r| r.sound.is_some()).map(|r| Act::Web(r.window, Order::Show, 0));
+    if web.is_some() && (source == smooth_core::tasks::BROWSER || source.to_lowercase().contains("webview2")) {
+        return web;
     }
     let windows = st.wins.iter().filter_map(|w| Some((st.owner.get(&w.hwnd)?.as_str(), w.aumid.as_str(), w.exe.as_str())));
     if let Some(id) = smooth_core::tasks::media_owner(source, windows) {
         return Some(Act::App(id.to_owned()));
     }
     let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
-    let idx = smooth_core::tasks::match_app(source, source, &apps)?;
+    let Some(idx) = smooth_core::tasks::match_app(source, source, &apps) else { return web };
     Some(Act::Launch(st.apps[idx].id.clone()))
 }
 
@@ -178,24 +201,29 @@ fn media(ui: &mut Ui, r: Rect) {
     let mut keys = a.cut_bottom(32.0);
     let now = t.now();
     if t.duration > 0.0 {
-        let line = rect(a.x, a.y + 3.0, a.w, 14.0);
-        let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
-        let v = (now / t.duration) as f32;
-        ui.p.fill(bar, 2.0, c.track);
-        ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, tint);
-        if t.can_seek {
-            ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, tint.mix(c.text, 0.3));
-            let s = ui.spot(line, tr("Position"), 0.0, Act::Slide(Slide::Seek));
-            s.role = Role::Slider;
-            s.glow = None;
-            s.value = v;
-        }
+        position(ui, rect(a.x, a.y + 3.0, a.w, 14.0), t, tint);
         let w = 56.0;
         ui.text(&countdown(now as i64), keys.cut_left(w), 11.5, 400, c.dim);
         ui.right(&countdown(t.duration as i64), keys.cut_right(w), 11.5, 400, c.dim);
     }
     use smooth_platform::media::Cmd;
     transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
+}
+
+/// How far the song has got.
+pub(super) fn position(ui: &mut Ui, line: Rect, t: &smooth_platform::media::Track, tint: smooth_core::color::Color) {
+    let c = ui.c;
+    let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
+    let v = (t.now() / t.duration) as f32;
+    ui.p.fill(bar, 2.0, c.track);
+    ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, tint);
+    if t.can_seek {
+        ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, tint.mix(c.text, 0.3));
+        let s = ui.spot(line, tr("Position"), 0.0, Act::Slide(Slide::Seek));
+        s.role = Role::Slider;
+        s.glow = None;
+        s.value = v;
+    }
 }
 
 pub(super) fn transport_keys(
@@ -223,7 +251,7 @@ pub(super) fn transport_keys(
     }
 }
 
-fn timer(ui: &mut Ui, r: Rect) {
+pub(super) fn timer(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     ui.card(r);
     let mut a = r.inset(10.0, 9.0);
@@ -259,13 +287,16 @@ fn rows(st: &State, t: Tab) -> usize {
         Tab::Stash => st.stash.items.len(),
         Tab::Todo => st.todos.len(),
         Tab::Notes => st.notes.len(),
+        Tab::Loads => st.loads().count(),
+        _ => 0,
     }
 }
 fn row_height(t: Tab) -> f32 {
     match t {
         Tab::Stash => 46.0,
+        Tab::Loads => 52.0,
         Tab::Todo => 36.0,
-        Tab::Notes => 62.0,
+        _ => 62.0,
     }
 }
 pub fn ago(st: &State, utc: i64) -> String {
@@ -279,8 +310,13 @@ pub fn ago(st: &State, utc: i64) -> String {
 }
 
 pub fn body(ui: &mut Ui) {
+    if let Some(t) = tab(ui.st) {
+        list_body(ui, t);
+    }
+}
+/// The scrolled part of `list`.
+pub(super) fn list_body(ui: &mut Ui, t: Tab) {
     let (st, c) = (ui.st, ui.c);
-    let Some(t) = tab(st) else { return };
     let mut a = ui.p.area();
     let h = row_height(t);
     match t {
@@ -348,10 +384,39 @@ pub fn body(ui: &mut Ui) {
             }
             ui.button(a.center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
         }
+        Tab::Loads => {
+            for (w, l) in st.loads() {
+                let mut r = a.cut_top(h);
+                let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
+                let how = crate::browser::progress(l);
+                r.cut_left(8.0);
+                let end = r.cut_right(36.0).center(28.0, 28.0);
+                ui.p.icon(g::DOWNLOAD, r.cut_left(28.0), 17.0, if l.stage == Stage::Done { c.accent } else { c.dim });
+                r.cut_left(10.0);
+                match l.stage {
+                    Stage::Going => {
+                        ui.icon_button(end, g::CLOSE, tr("Cancel"), Act::Web(w, Order::Cancel, l.id)).detail = l.name().into();
+                        let line = rect(r.x, r.bottom() - 8.0, r.w - 8.0, 3.0);
+                        ui.p.fill(line, 1.5, c.track);
+                        ui.p.fill(rect(line.x, line.y, line.w * l.part(), line.h), 1.5, c.accent);
+                    }
+                    s => {
+                        if s == Stage::Done {
+                            ui.spot(hit, &format!("{}: {}", tr("Show in folder"), l.name()), 12.0, Act::Reveal(l.path.clone())).detail = how.clone();
+                            ui.icon_button(r.cut_right(34.0).center(28.0, 28.0), g::FOLDER, tr("Show in folder"), Act::Reveal(l.path.clone()));
+                        }
+                        ui.icon_button(end, g::CLOSE, tr("Remove from the list"), Act::Web(w, Order::Forget, l.id)).detail = l.name().into();
+                    }
+                }
+                ui.text(l.name(), rect(r.x, r.y + 5.0, r.w - 8.0, 20.0), 13.0, 600, c.text);
+                ui.text(&how, rect(r.x, r.y + 24.0, r.w - 8.0, 16.0), 11.5, 400, c.dim);
+            }
+        }
+        _ => {}
     }
 }
 
-fn calendar(ui: &mut Ui, mut a: Rect) {
+pub(super) fn calendar(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let monday = st.cfg.general.week_starts_monday;
     let today = st.today();

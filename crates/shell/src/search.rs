@@ -100,15 +100,19 @@ pub fn file_hit(f: &smooth_platform::files::Hit) -> Hit {
     h
 }
 
+/// Parts of Windows can only be ended if they have a window, the desktop and ourselves never.
+pub fn may_end(st: &State, exe: &str) -> bool {
+    let low = exe.to_lowercase();
+    let windows = std::env::var("WINDIR").unwrap_or_default().to_lowercase() + "\\";
+    let own = smooth_platform::wins::is_ours(&low);
+    !own && !low.ends_with("\\explorer.exe") && (!low.starts_with(&windows) || st.wins.iter().any(|w| w.exe.eq_ignore_ascii_case(exe)))
+}
 /// Programs to end. Only by the beginning of a word, as a mistake would cost somebody their work.
 fn ends(st: &State, what: &str, running: &[(String, u32)]) -> Vec<Hit> {
-    let windows = std::env::var("WINDIR").unwrap_or_default().to_lowercase() + "\\";
     let mut v: Vec<Hit> = vec![];
     for (exe, pid) in running {
         let own = st.wins.iter().find(|w| w.pid == *pid);
-        // Parts of Windows only if they have a window, and the desktop never.
-        let low = exe.to_lowercase();
-        if low.ends_with("\\explorer.exe") || low.starts_with(&windows) && own.is_none() || v.iter().any(|h| matches!(&h.act, Act::EndProgram(e) if e == exe)) {
+        if !may_end(st, exe) || v.iter().any(|h| matches!(&h.act, Act::EndProgram(e) if e == exe)) {
             continue;
         }
         let stem = smooth_platform::util::file_stem(exe);
@@ -168,7 +172,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Arrange windows", g::APPS, Act::Arrange),
         ("Clipboard", g::STASH, Act::Open(What::Clips)),
         ("Colour picker", g::PICKER, Act::ColorPicker),
-        ("Task Manager", g::SPEED, Act::Url("taskmgr.exe".into())),
+        ("Task Manager", g::SPEED, Act::Open(What::Tasks)),
         ("Weather", g::SUN, Act::Open(What::Weather)),
     ];
     for (name, glyph, act) in commands {

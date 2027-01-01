@@ -256,6 +256,12 @@ impl<'a> Painter<'a> {
             unsafe { self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: q, radiusY: q }, &b) }
         }
     }
+    /// A gradient between any two points.
+    pub fn wash(&self, a: Rect, radius: f32, stops: &[(f32, Color)], from: (f32, f32), to: (f32, f32)) {
+        if let Some(b) = self.gradient(stops, from, to) {
+            unsafe { self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: radius, radiusY: radius }, &b) }
+        }
+    }
     pub fn stroke(&self, a: Rect, radius: f32, width: f32, col: Color) {
         let a = a.inset(width / 2.0, width / 2.0);
         let q = (radius - width / 2.0).max(0.0).min(a.w / 2.0).min(a.h / 2.0);

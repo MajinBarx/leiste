@@ -9,6 +9,7 @@ use smooth_core::config::{Bar, DiskShows, Island, StartMark};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
+use smooth_core::web::{Order, Stage};
 use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
@@ -62,6 +63,10 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
 }
 pub fn pill_height(st: &State) -> f32 {
     match st.pill() {
+        Pill::Toast if st.cfg.bar.has_notch() => super::notch::TOAST.1,
+        Pill::Shot => PILL_H,
+        Pill::Ask if st.cfg.bar.has_notch() => super::notch::ASK,
+        _ if st.cfg.bar.has_notch() => super::notch::REST,
         Pill::Toast => 62.0,
         _ => PILL_H,
     }
@@ -122,6 +127,8 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                     },
                 )
             }
+            Pill::Ask => st.question().map(|(w, q)| (crate::browser::question(q), Act::Web(w, Order::Show, q.id)))?,
+            Pill::Loads => (tr("Downloads").into(), Act::Toggle(What::Home)),
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
@@ -452,6 +459,13 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
         });
     }
+    if let Some(p) = st.minimized {
+        f.add(SLOT, |ui, r| {
+            ui.p.icon(g::SETTINGS, rect(r.x, r.y - 1.0, r.w, r.h), 20.0, c.text);
+            ui.p.fill(rect(r.cx() - 2.0, r.bottom() - 6.0, 4.0, 3.4), 1.7, c.faint);
+            ui.spot(r.center(38.0, 34.0), tr("Settings"), 11.0, Act::Open(What::Settings(p))).tip = Some(tr("Settings").into());
+        });
+    }
     f.gap(5.0);
 }
 
@@ -482,8 +496,58 @@ pub fn shot_place(st: &State) -> Option<Rect> {
 }
 
 fn pill(f: &mut Flow, st: &State) {
+    let what = st.pill();
+    showing(f, st, &what);
+    // Not next to what is only there for a moment.
+    if matches!(what, Pill::Volume | Pill::Toast | Pill::Shot | Pill::Code | Pill::Ask) {
+        return;
+    }
+    if let Some((exe, since)) = &st.call {
+        f.add(20.0, |ui, r| ui.picture(&IconRef::App(exe.clone()), r.center(20.0, 20.0)));
+        f.gap(7.0);
+        let time = countdown(since.elapsed().as_secs() as i64);
+        f.sized(&time, &time.replace(|d: char| d.is_ascii_digit(), "0"), 13.0, 600, f.c.text);
+        f.gap(if st.in_use.talk.is_some() { 8.0 } else { 14.0 });
+    }
+    if st.in_use.talk.is_some() {
+        f.add(28.0, |ui, r| ui.microphone(r.center(28.0, 28.0)));
+        f.gap(8.0);
+    }
+}
+fn showing(f: &mut Flow, st: &State, what: &Pill) {
     let c = f.c;
-    match st.pill() {
+    let notch = st.cfg.bar.has_notch();
+    match what {
+        // The bar goes away for a large window, the notch still tells the time.
+        Pill::Idle if notch => {
+            f.gap(16.0);
+            f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
+            f.gap(56.0);
+            f.sized(&st.clock(minutes(st.now)), "00:00", 13.5, 600, c.text);
+            f.gap(16.0);
+        }
+        Pill::Toast if notch => f.add(super::notch::TOAST.0, |ui, _| super::notch::toast(ui)),
+        Pill::Media if notch => {
+            let Some(t) = &st.track else { return };
+            f.gap(8.0);
+            f.add(24.0, |ui, r| match (&st.cover, r.center(24.0, 24.0)) {
+                (Some(k), r) => ui.p.image(&k.1, r, 7.0, 1.0),
+                (None, r) => ui.picture(&IconRef::App(t.app.clone()), r),
+            });
+            f.gap(12.0);
+            let full = f.sh.measure(&t.title, 13.0, 600, None).0.ceil() + 2.0;
+            f.add(full.clamp(70.0, 200.0), |ui, r| {
+                let style = Ui::style(13.0, 600, c.text, Align::Center);
+                if full > r.w && st.cfg.look.marquee && st.look.animations {
+                    ui.out.marquee = Some((r.center(r.w, 20.0), t.title.clone(), Ui::style(13.0, 600, c.text, Align::Left)));
+                } else {
+                    ui.p.text(&t.title, r, style);
+                }
+            });
+            f.gap(14.0);
+            f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 16.0), music_color(st))));
+            f.gap(12.0);
+        }
         Pill::Idle => {
             f.gap(18.0);
             f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
@@ -567,6 +631,39 @@ fn pill(f: &mut Flow, st: &State) {
                 ui.icon_button(r, gl, l, Act::TimerPause);
             });
             f.gap(8.0);
+        }
+        Pill::Ask => {
+            let Some((w, q)) = st.question() else { return };
+            let text = crate::browser::question(q);
+            f.gap(18.0);
+            f.icon(crate::browser::wants(q.want), 17.0, c.accent);
+            f.gap(11.0);
+            // Whoever asks stands first, so a long address is not what gets cut.
+            let wide = f.sh.measure(&text, 13.5, 600, None).0.ceil() + 2.0;
+            f.add(wide.min(430.0), |ui, r| ui.text(&text, r, 13.5, 600, c.text));
+            f.gap(16.0);
+            for (label, kind, o) in [(tr("Block"), Kind::Normal, Order::Deny), (tr("Allow"), Kind::Primary, Order::Allow)] {
+                let wide = f.sh.measure(label, 13.0, 600, None).0.ceil() + 30.0;
+                f.add(wide, |ui, r| _ = ui.button(r.center(wide, 30.0), None, label, kind, Act::Web(w, o, q.id)));
+                f.gap(8.0);
+            }
+            f.gap(4.0);
+        }
+        Pill::Loads => {
+            let Some((n, part)) = smooth_core::web::progress(st.loads().map(|l| l.1)) else { return };
+            f.gap(10.0);
+            f.add(28.0, |ui, r| {
+                ui.p.ring(r.cx(), r.cy(), 12.0, 3.0, part, c.accent, c.track);
+                ui.p.icon(g::DOWNLOAD, r, 11.0, c.dim);
+            });
+            f.gap(10.0);
+            f.sized(&percent(part), &smooth_core::i18n::percent(88), 15.0, 600, c.text);
+            f.gap(8.0);
+            let name = st.loads().find(|l| l.1.stage == Stage::Going).map(|l| l.1.name().to_string()).unwrap_or_default();
+            let says = if n > 1 { plural(n as u64, "download", "downloads") } else { name };
+            let wide = f.sh.measure(&says, 12.5, 400, None).0.ceil() + 1.0;
+            f.add(wide.min(180.0), |ui, r| ui.text(&says, r, 12.5, 400, c.dim));
+            f.gap(18.0);
         }
         Pill::Alone => {
             let Some(left) = st.alone_left() else { return };
@@ -656,8 +753,8 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(16.0);
             f.icon(g::CALENDAR, 15.0, c.accent);
             f.gap(10.0);
-            let w = f.sh.measure(&title, 13.0, 600, None).0.min(210.0).ceil() + 1.0;
-            f.add(w, |ui, r| ui.text(&title, r, 13.0, 600, c.text));
+            let w = f.sh.measure(title, 13.0, 600, None).0.min(210.0).ceil() + 1.0;
+            f.add(w, |ui, r| ui.text(title, r, 13.0, 600, c.text));
             f.gap(8.0);
             f.text(&if min > 0 { tr("in {}").replace("{}", &format!("{min} {}", tr("min"))) } else { tr("now").to_string() }, 12.5, 400, c.dim);
             f.gap(18.0);

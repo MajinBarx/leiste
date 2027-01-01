@@ -1,9 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod acts;
 mod app;
+mod browser;
+mod call;
 mod clips;
 mod draw;
 mod drop;
+mod extras;
+mod files;
 mod guard;
 mod icons;
 mod input;
@@ -12,8 +16,10 @@ mod jobs;
 mod layout;
 mod overlay;
 mod pick;
+mod player;
 mod render;
 mod search;
+mod signin;
 mod snip;
 mod state;
 mod surface;
@@ -36,6 +42,9 @@ const HELP: &str = "smooth [option]
   --alone [15]  start without Explorer, for so many minutes; Ctrl+Alt+Shift+E ends it
   --quit        end the running copy
   --restore     bring the Windows taskbar back
+  --files PATH  a window with files
+  --play FILES  play videos or music, or show pictures
+  --browse URL  the browser; --browse --private for a window that keeps nothing
   --portable    start without asking whether to install
   --install     copy to your programs, with a shortcut
   --uninstall   remove that copy
@@ -62,14 +71,24 @@ fn main() {
     smooth_core::i18n::set_language(util::system_look().language);
     match first {
         "" if install::wanted(Config::load(&app::file("config.toml")).general.welcomed) => end(setup()),
-        "" | "--portable" => run(false, None),
-        "--try" => run(true, None),
+        "" | "--portable" => run(false, With::Explorer),
+        // Windows starts it when somebody signs in, and Lasur may be the shell already.
+        "--quiet" if guard::running() => {}
+        "--quiet" => run(false, With::Explorer),
+        "--try" => run(true, With::Explorer),
+        "--shell" => signin::keep(),
+        "--session" => {
+            if let Some(pid) = win::call(win::Call::Quit) {
+                guard::ended(pid, Duration::from_secs(10));
+            }
+            run(false, With::Keeper(arg(1).parse().unwrap_or(0)));
+        }
         "--alone" => {
             // It takes the place of the copy that is running.
             if let Some(pid) = win::call(win::Call::Quit) {
                 guard::ended(pid, Duration::from_secs(10));
             }
-            run(false, Some(guard::minutes(arg(1))));
+            run(false, With::Clock(guard::minutes(arg(1))));
         }
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {
@@ -77,6 +96,9 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        "--files" => end(files::run(&args[1..].join(" "))),
+        "--play" => end(player::run(&args[1..])),
+        "--browse" => end(browser::run(&args[1..])),
         "--guard" => guard::detach(arg(1).parse().unwrap_or(0), arg(2)),
         "--watch" if !arg(2).is_empty() => guard::watch_alone(arg(1).parse().unwrap_or(0), guard::minutes(arg(2))),
         "--watch" => guard::watch(arg(1).parse().unwrap_or(0)),
@@ -95,7 +117,7 @@ fn main() {
         "--uninstall" => end(install::uninstall()),
         // A Claude Code settings file may still name this as its status line: say nothing.
         "--claude-statusline" => {}
-        "--version" => println!("{} {}", smooth_core::APP, env!("CARGO_PKG_VERSION")),
+        "--version" => println!("{} {}", smooth_core::release::called(&std::env::current_exe().unwrap_or_default()), env!("CARGO_PKG_VERSION")),
         "--help" | "-h" | "/?" => println!("{HELP}"),
         other => {
             eprintln!("unknown option: {other}\n{HELP}");
@@ -113,7 +135,7 @@ fn setup() -> windows::core::Result<()> {
     (cfg.general.language, cfg.general.size, cfg.bar.hide) = (theirs.general.language, theirs.general.size, Hide::Always);
     // It only asks one question, and needs to know nothing for that.
     (cfg.feeds.clipboard, cfg.home.notifications, cfg.alerts.in_pill, cfg.alerts.codes) = (false, false, false, false);
-    let (was, dir) = (std::env::var_os(HOME), std::env::temp_dir().join("Leiste-Setup"));
+    let (was, dir) = (std::env::var_os(HOME), std::env::temp_dir().join("Lasur-Setup"));
     std::env::set_var(HOME, &dir);
     if !guard::alone() {
         return Ok(());
@@ -131,8 +153,30 @@ fn setup() -> windows::core::Result<()> {
     Ok(())
 }
 
-/// `without`: be the shell instead of Explorer, for so many minutes.
-fn run(trial: bool, without: Option<u32>) {
+/// Ask this copy to end, as soon as it can be asked.
+fn quit() {
+    while win::call(win::Call::Quit).is_none() {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+/// Who else is there.
+#[derive(Clone, Copy)]
+enum With {
+    Explorer,
+    /// Lasur takes its place for so many minutes.
+    Clock(u32),
+    /// Lasur is the shell since signing in, started by this process.
+    Keeper(u32),
+}
+fn run(trial: bool, with: With) {
+    // The program before an update still watches over the first start, and looks for it under the old name.
+    if !trial && matches!(with, With::Explorer) && !guard::running() && !update::just_replaced() {
+        match install::move_in() {
+            Ok(Some(exe)) if std::process::Command::new(&exe).arg("--portable").spawn().is_ok() => return,
+            Err(e) => eprintln!("{e}"),
+            _ => {}
+        }
+    }
     let since = Instant::now();
     while !guard::alone() {
         // The other copy may be about to end. Then this one takes its place.
@@ -145,14 +189,19 @@ fn run(trial: bool, without: Option<u32>) {
     let var = |k: &str| std::env::var(k).ok();
     let screens = var("SMOOTH_SCREEN").map_or(0, |s| s.split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 32).fold(0, |bits, n| bits | 1 << n));
     let how = app::Run { trial, hands_off: var("SMOOTH_TEST").is_some(), screens, setup: false };
-    if !trial {
+    if let With::Keeper(pid) = with {
+        if let Err(e) = signin::begin(pid) {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    } else if !trial {
         // A copy that did not end properly may have left the taskbar hidden.
         alone::bring_back();
         taskbar::give_back(PATIENCE);
-        match without {
-            None => guard::start(),
-            Some(minutes) => {
-                let done = if guard::start_alone(minutes) { alone::begin() } else { Err("The guard did not start, or Ctrl+Alt+Shift+E is taken") };
+        match with {
+            With::Explorer | With::Keeper(_) => guard::start(),
+            With::Clock(minutes) => {
+                let done = if guard::start_alone(minutes) { alone::begin(quit) } else { Err("The guard did not start, or Ctrl+Alt+Shift+E is taken") };
                 if let Err(e) = done {
                     // The guard notices that we are gone, and starts the usual copy.
                     alone::bring_back();
@@ -168,10 +217,14 @@ fn run(trial: bool, without: Option<u32>) {
         before(p);
     }));
     match std::panic::catch_unwind(|| app::start(how)) {
+        Ok(Ok(next)) if signin::session() => std::process::exit(signin::code(next)),
         Ok(Ok(_)) => {}
         Ok(Err(e)) => {
             taskbar::give_back(PATIENCE);
-            install::failed(&e);
+            // The keeper tries again, and must not wait for somebody to read this.
+            if !signin::session() {
+                install::failed(&e);
+            }
             std::process::exit(1);
         }
         Err(_) => {

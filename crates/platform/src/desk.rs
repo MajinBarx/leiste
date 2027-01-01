@@ -1,4 +1,4 @@
-//! What lies on the desktop when Leiste is the shell: the icons, their places and how they look.
+//! What lies on the desktop when Lasur is the shell: the icons, their places and how they look.
 use crate::apps;
 use crate::image::{self, Pixels};
 use crate::util::{file_stem, reg_u32, take, Monitor};
@@ -252,7 +252,9 @@ pub fn draw(i: &Item, look: Look, scale: f32) -> Pixels {
 pub fn open(i: &Item) {
     let (path, folder) = (i.path.clone(), i.folder);
     crate::util::thread("open", move || {
-        if folder {
+        let ours = folder && crate::folder::OURS.load(std::sync::atomic::Ordering::Relaxed);
+        if ours && crate::folder::window(&path, false) {
+        } else if folder {
             crate::util::run("explorer.exe", &format!("\"{path}\""), false);
         } else {
             crate::util::open(&path);
@@ -299,24 +301,31 @@ pub fn object<T: Interface>(h: HWND, paths: &[String]) -> Result<T> {
         }
     }
 }
-/// Into the bin, or away for good, with the questions Windows has about that.
-pub fn delete(h: HWND, paths: &[String], for_good: bool) -> Result<()> {
-    const SHIFT_DOWN: u32 = 0x1000_0000;
+/// What is on the clipboard goes on the desktop of this user, with the questions Windows has about that.
+pub fn paste(h: HWND) -> Result<()> {
+    let to = dirs().first().map(|d| d.to_string_lossy().into_owned());
+    command(h, to.as_slice(), s!("paste"), false)
+}
+/// Do something from the menu of these files. With Shift, "delete" is for good.
+pub fn command(h: HWND, paths: &[String], verb: PCSTR, shift: bool) -> Result<()> {
     // Without this the bin itself would vanish from the desktop.
     let paths: Vec<String> = paths.iter().filter(|p| *p != BIN).cloned().collect();
     if paths.is_empty() {
         return Ok(());
     }
+    invoke(h, &menu_of(h, &paths)?, verb, shift)
+}
+pub fn invoke(h: HWND, menu: &IContextMenu, verb: PCSTR, shift: bool) -> Result<()> {
+    const SHIFT_DOWN: u32 = 0x1000_0000;
     unsafe {
-        let menu = menu_of(h, &paths)?;
         let list = CreatePopupMenu()?;
         // It only knows its commands once it has been filled.
-        let r = menu.QueryContextMenu(list, 0, 1, 0x7fff, if for_good { CMF_EXTENDEDVERBS } else { CMF_NORMAL }).ok().and_then(|()| {
+        let r = menu.QueryContextMenu(list, 0, 1, 0x7fff, if shift { CMF_EXTENDEDVERBS } else { CMF_NORMAL }).ok().and_then(|()| {
             menu.InvokeCommand(&CMINVOKECOMMANDINFO {
                 cbSize: size_of::<CMINVOKECOMMANDINFO>() as u32,
-                fMask: if for_good { SHIFT_DOWN } else { 0 },
+                fMask: if shift { SHIFT_DOWN } else { 0 },
                 hwnd: h,
-                lpVerb: s!("delete"),
+                lpVerb: verb,
                 nShow: SW_SHOWNORMAL.0,
                 ..Default::default()
             })
@@ -327,24 +336,32 @@ pub fn delete(h: HWND, paths: &[String], for_good: bool) -> Result<()> {
 }
 /// The menu Windows has for these files, or for the desktop itself. `true` if somebody wants to rename: that is up to us.
 pub fn menu(h: HWND, paths: &[String], x: i32, y: i32) -> Result<bool> {
+    let flags = if matches!(paths, [p] if p != BIN) { CMF_CANRENAME } else { CMF_NORMAL };
+    let mut rename = false;
+    choose(h, &menu_of(h, paths)?, flags, (x, y), &mut |verb| {
+        rename = verb == "rename";
+        rename
+    })?;
+    Ok(rename)
+}
+/// Show a menu and do what is chosen, unless `own` says that it has taken care of it.
+pub fn choose(h: HWND, menu: &IContextMenu, flags: u32, at: (i32, i32), own: &mut dyn FnMut(&str) -> bool) -> Result<()> {
     const FIRST: u32 = 1;
     unsafe {
-        let menu = menu_of(h, paths)?;
-        let flags = if matches!(paths, [p] if p != BIN) { CMF_CANRENAME } else { CMF_NORMAL };
         let list = CreatePopupMenu()?;
         let r = menu.QueryContextMenu(list, 0, FIRST, 0x7fff, flags).ok().and_then(|()| {
             MENU.set(menu.cast().ok());
             // Or it would stay open when somebody clicks elsewhere.
             let _ = SetForegroundWindow(GetAncestor(h, GA_ROOT));
-            let n = TrackPopupMenuEx(list, (TPM_RETURNCMD | TPM_RIGHTBUTTON).0, x, y, h, None).0 as u32;
+            let n = TrackPopupMenuEx(list, (TPM_RETURNCMD | TPM_RIGHTBUTTON).0, at.0, at.1, h, None).0 as u32;
             MENU.set(None);
             if n < FIRST {
-                return Ok(false);
+                return Ok(());
             }
             let mut verb = [0u16; 64];
             let known = menu.GetCommandString((n - FIRST) as usize, GCS_VERBW, None, PSTR(verb.as_mut_ptr() as _), verb.len() as u32);
-            if known.is_ok() && crate::util::text(&verb) == "rename" {
-                return Ok(true);
+            if own(&known.map(|()| crate::util::text(&verb)).unwrap_or_default()) {
+                return Ok(());
             }
             menu.InvokeCommand(&CMINVOKECOMMANDINFO {
                 cbSize: size_of::<CMINVOKECOMMANDINFO>() as u32,
@@ -353,7 +370,6 @@ pub fn menu(h: HWND, paths: &[String], x: i32, y: i32) -> Result<bool> {
                 nShow: SW_SHOWNORMAL.0,
                 ..Default::default()
             })
-            .map(|()| false)
         });
         let _ = DestroyMenu(list);
         r
@@ -399,7 +415,7 @@ mod tests {
     }
     #[test]
     fn what_is_hidden_stays_hidden() {
-        let dir = std::env::temp_dir().join(format!("leiste-desk-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lasur-desk-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("zoo")).unwrap();
         ["b.txt", "A.txt", "desktop.ini"].iter().for_each(|f| std::fs::write(dir.join(f), "").unwrap());
         unsafe { windows::Win32::Storage::FileSystem::SetFileAttributesW(&HSTRING::from(dir.join("desktop.ini").as_path()), FILE_ATTRIBUTE_HIDDEN) }.unwrap();
@@ -420,7 +436,7 @@ mod tests {
     }
     #[test]
     fn a_file_and_the_desktop_have_a_menu() {
-        let dir = std::env::temp_dir().join(format!("leiste-menu-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lasur-menu-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("a.txt");
         std::fs::write(&file, "").unwrap();
@@ -444,6 +460,53 @@ mod tests {
         })
         .join()
         .unwrap();
+    }
+    #[test]
+    #[ignore = "moves the whole process to a clipboard of its own, so run it alone"]
+    fn files_are_copied_and_moved() {
+        use windows::Win32::System::StationsAndDesktops::*;
+        let dir = std::env::temp_dir().join(format!("lasur-paste-{}", std::process::id()));
+        let [from, to] = ["from", "to"].map(|d| dir.join(d));
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        for f in ["a.txt", "b.txt"] {
+            std::fs::write(from.join(f), f).unwrap();
+        }
+        let inside = |d: &PathBuf| {
+            let mut v: Vec<_> = std::fs::read_dir(d).unwrap().flatten().map(|f| f.file_name().to_string_lossy().into_owned()).collect();
+            v.sort();
+            v
+        };
+        unsafe {
+            let station = CreateWindowStationW(None, 0, 0x37f, None).unwrap();
+            SetProcessWindowStation(station).unwrap();
+            let d = CreateDesktopW(w!("LeistePaste"), None, None, Default::default(), GENERIC_ALL.0, None).unwrap();
+            SetThreadDesktop(d).unwrap();
+            windows::Win32::System::Ole::OleInitialize(None).unwrap();
+            let h = CreateWindowExW(Default::default(), w!("STATIC"), None, WS_POPUP, 0, 0, 9, 9, None, None, None, None).unwrap();
+            let path = |p: &PathBuf| vec![p.to_string_lossy().into_owned()];
+            let wait = |what: &str, done: &dyn Fn() -> bool| {
+                let t = std::time::Instant::now();
+                let mut m = MSG::default();
+                while !done() {
+                    assert!(t.elapsed().as_secs() < 10, "{what}: {:?} {:?}", inside(&from), inside(&to));
+                    while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                        DispatchMessageW(&m);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                println!("{what} after {:?}: {:?} {:?}", t.elapsed(), inside(&from), inside(&to));
+            };
+            command(h, &path(&from.join("a.txt")), s!("copy"), false).unwrap();
+            command(h, &path(&to), s!("paste"), false).unwrap();
+            wait("copied", &|| inside(&to) == ["a.txt"] && inside(&from).len() == 2);
+            command(h, &path(&from), s!("paste"), false).unwrap();
+            wait("beside itself", &|| inside(&from).len() == 3);
+            command(h, &path(&from.join("b.txt")), s!("cut"), false).unwrap();
+            command(h, &path(&to), s!("paste"), false).unwrap();
+            wait("moved", &|| inside(&to) == ["a.txt", "b.txt"] && !from.join("b.txt").exists());
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
     /// Writes a picture to look at: `DESK=folder,wallpaper,out.png cargo test … desk_picture`
     #[test]

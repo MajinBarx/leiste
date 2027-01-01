@@ -116,6 +116,35 @@ pub fn load(path: &str, max: u32) -> Result<Pixels> {
         copy_out(&f, &fr.cast()?, max)
     }
 }
+/// A photo the way it was held: cameras only note down that they were turned.
+pub fn photo(path: &str, max: u32) -> Result<Pixels> {
+    unsafe {
+        let f = wic()?;
+        let d = f.CreateDecoderFromFilename(&HSTRING::from(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?;
+        let fr = d.GetFrame(0)?;
+        let turned = fr.GetMetadataQueryReader().and_then(|q| {
+            let mut v = Default::default();
+            q.GetMetadataByName(w!("System.Photo.Orientation"), &mut v)?;
+            u16::try_from(&v)
+        });
+        let how = match turned.unwrap_or(1) {
+            2 => WICBitmapTransformFlipHorizontal,
+            3 => WICBitmapTransformRotate180,
+            4 => WICBitmapTransformFlipVertical,
+            5 => WICBitmapTransformOptions(WICBitmapTransformRotate270.0 | WICBitmapTransformFlipHorizontal.0),
+            6 => WICBitmapTransformRotate90,
+            7 => WICBitmapTransformOptions(WICBitmapTransformRotate90.0 | WICBitmapTransformFlipHorizontal.0),
+            8 => WICBitmapTransformRotate270,
+            _ => return copy_out(&f, &fr.cast()?, max),
+        };
+        // Turning asks for the pixels in another order than they are read, so they are all there first.
+        let p = copy_out(&f, &fr.cast()?, max)?;
+        let all = f.CreateBitmapFromMemory(p.w, p.h, &GUID_WICPixelFormat32bppPBGRA, p.w * 4, &p.bgra)?;
+        let t = f.CreateBitmapFlipRotator()?;
+        t.Initialize(&all, how)?;
+        copy_out(&f, &t.cast()?, 0)
+    }
+}
 pub fn decode(bytes: &[u8], max: u32) -> Result<Pixels> {
     unsafe {
         let f = wic()?;
@@ -251,5 +280,28 @@ mod tests {
         p.blur(6);
         assert!(p.bgra.iter().all(|v| *v == 100));
         assert_eq!(p.shrink(4, 4).bgra, vec![100; 64]);
+    }
+    /// The same six pixels, noted down in each of the eight ways a camera can be held.
+    #[test]
+    fn photos_stand_upright() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let file = std::env::temp_dir().join(format!("lasur-photo-{}.tif", std::process::id()));
+        let shown = ["abc/def", "cba/fed", "fed/cba", "def/abc", "ad/be/cf", "da/eb/fc", "fc/eb/da", "cf/be/ad"];
+        for (i, want) in shown.iter().enumerate() {
+            let mut b = b"II*\0\x08\0\0\0\x0a\0".to_vec();
+            for (tag, v) in [(256u16, 3u32), (257, 2), (258, 8), (259, 1), (262, 1), (273, 134), (274, i as u32 + 1), (277, 1), (278, 2), (279, 6)] {
+                b.extend(tag.to_le_bytes());
+                // A short number, and one of them.
+                b.extend([3, 0, 1, 0, 0, 0]);
+                b.extend(v.to_le_bytes());
+            }
+            b.extend([0; 4]);
+            b.extend(b"abcdef");
+            std::fs::write(&file, b).unwrap();
+            let p = photo(&file.to_string_lossy(), 0).unwrap();
+            let rows: Vec<String> = p.bgra.chunks(p.w as usize * 4).map(|r| r.as_chunks::<4>().0.iter().map(|c| c[0] as char).collect()).collect();
+            assert_eq!(rows.join("/"), *want, "{}", i + 1);
+        }
+        let _ = std::fs::remove_file(&file);
     }
 }

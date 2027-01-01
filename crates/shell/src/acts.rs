@@ -1,15 +1,17 @@
 //! Doing what was asked for.
 use crate::app::{App, Tick};
 use crate::jobs;
-use crate::overlay::{grows_from, panel_owner, Slot};
+use crate::overlay::{floats, grows_from, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
+use crate::win;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
+use smooth_core::web::Order;
 use smooth_core::{quickadd, Rect};
 use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
@@ -61,11 +63,21 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    if w == What::Home && self.st.cfg.bar.has_notch() && self.panel() != Some(&w) {
+                        self.st.tab = self.st.notch_tab();
+                    }
+                    let from = (floats(&self.st, &w) || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
             Act::Close => self.close(true),
+            Act::Minimize => {
+                if let Some(What::Settings(p)) = self.panel() {
+                    self.st.minimized = Some(*p);
+                    self.dirty |= topic::APPS;
+                }
+                self.close(true);
+            }
 
             Act::App(id) => self.app(&id, at.monitor),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
@@ -134,14 +146,30 @@ impl App {
                     self.say(tr("Windows did not allow it"), "");
                 }
             }
+            Act::Task(exe) => {
+                self.st.task = Some(exe);
+                self.dirty |= topic::VIEW;
+            }
+            Act::TaskSort(memory) => {
+                self.st.by_memory = memory;
+                self.later(Tick::Stats, 0);
+                self.dirty |= topic::VIEW;
+            }
             Act::EndProgram(exe) => {
-                self.close(true);
+                if self.panel() == Some(&What::Tasks) {
+                    self.later(Tick::Stats, 100);
+                } else {
+                    self.close(true);
+                }
+                let running = wins::running();
+                let its: Vec<u32> = running.iter().filter(|p| p.0 == exe).map(|p| p.1).collect();
                 // Ending one may take others along, so what counts is whether any is left.
-                wins::running().iter().filter(|p| p.0 == exe).for_each(|p| {
-                    wins::end_task(p.1);
+                its.iter().for_each(|p| {
+                    wins::end_task(*p);
                 });
                 std::thread::sleep(Duration::from_millis(30));
-                if wins::running().iter().any(|p| p.0 == exe) {
+                // None at all: it runs for somebody else, or for Windows.
+                if its.is_empty() || wins::running().iter().any(|p| p.0 == exe) {
                     self.say(tr("Windows did not allow it"), &util::file_stem(&exe));
                 }
             }
@@ -200,6 +228,7 @@ impl App {
             Act::Tab(t) => {
                 self.set_field(None);
                 self.st.tab = t;
+                let _ = self.to.audio.send(audio::Cmd::Watch(t == Tab::Sound));
                 self.dirty |= topic::VIEW;
             }
             Act::Paste(id) => self.paste(id),
@@ -242,6 +271,25 @@ impl App {
                 }
             }
             Act::NoteDismiss(id) => self.dismiss(id),
+            Act::OfferBrowser => {
+                self.expect();
+                util::thread("browser", || {
+                    if crate::install::offer_browser().is_ok() {
+                        util::open("ms-settings:defaultapps?registeredAppUser=Lasur");
+                    }
+                });
+            }
+            Act::Web(h, o, about) => {
+                if matches!(o, Order::Allow | Order::Deny) {
+                    // Do not wait for the browser, so that nobody answers twice.
+                    self.st.web.iter_mut().filter(|r| r.window == h).for_each(|r| r.ask = None);
+                    self.dirty |= topic::PILL;
+                }
+                if o == Order::Show {
+                    self.close(false);
+                }
+                win::order(h, o, about);
+            }
             Act::NotesClear => {
                 self.to.notes(notify::Cmd::Clear);
                 self.st.notes.clear();
@@ -334,6 +382,26 @@ impl App {
                 let _ = self.to.audio.send(audio::Cmd::ToggleMute);
                 self.dirty |= topic::SOUND;
             }
+            Act::Person(p) => {
+                self.st.person = p;
+                self.dirty |= topic::VIEW;
+            }
+            Act::Faces(from) => {
+                (self.st.person, self.st.faces) = (None, from);
+                self.dirty |= topic::VIEW;
+            }
+            Act::Call(c) => {
+                if let Some(d) = &self.discord {
+                    let _ = d.send(c);
+                }
+            }
+            Act::Microphone => {
+                if let Some((_, muted)) = &mut self.st.in_use.talk {
+                    *muted ^= true;
+                    audio::mute_microphone(*muted);
+                    self.dirty |= topic::PRIVACY;
+                }
+            }
             Act::MuteApp(exe, on) => {
                 for s in self.st.sound.sessions.iter_mut().filter(|s| s.exe == exe) {
                     s.muted = on;
@@ -362,9 +430,16 @@ impl App {
             }
             Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
 
-            Act::Wallpaper(p) => util::thread("set wallpaper", move || {
-                wallpaper::set(&p);
-            }),
+            Act::Wallpaper(p) => {
+                let screen = self.st.wall_for;
+                util::thread("set wallpaper", move || {
+                    wallpaper::set(&p, screen);
+                })
+            }
+            Act::WallpaperFor(screen) => {
+                self.st.wall_for = screen;
+                self.dirty |= topic::VIEW;
+            }
             Act::ScreenDay(d) => {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;
@@ -415,7 +490,15 @@ impl App {
             }
             Act::Quit => self.quit(),
             // The way back for those who do not know the keys.
-            Act::RestartExplorer | Act::Alone(false) if smooth_platform::alone::on() => self.quit(),
+            Act::RestartExplorer | Act::Alone(false) if smooth_platform::alone::on() => self.give_way(),
+            Act::SignIn(false) if self.st.session => self.give_way(),
+            Act::SignIn(on) => {
+                if let Err(e) = crate::signin::set(on) {
+                    self.say(tr("That did not work"), &e.message());
+                }
+                self.st.sign_in = crate::signin::on();
+                self.dirty |= topic::VIEW;
+            }
             Act::Alone(false) => {}
             Act::AloneMore => {
                 self.st.alone_until = crate::guard::extend();
@@ -492,8 +575,11 @@ impl App {
         self.expect();
         self.close(false);
         self.starts(&id);
+        let ours = self.st.cfg.general.files && !admin && id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER);
         util::thread("launch", move || {
-            apps::launch(&id, admin);
+            if !ours || !smooth_platform::folder::window("", false) {
+                apps::launch(&id, admin);
+            }
         });
     }
     fn timer(&mut self, secs: i64, focus: bool) {
@@ -553,7 +639,7 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips => {}
+            Field::Search | Field::Filter | Field::Clips | Field::Tasks => {}
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.
@@ -611,7 +697,7 @@ impl App {
                     });
                 }
             }
-            Field::Name | Field::Font => self.set_field(None),
+            Field::Name | Field::Font | Field::Discord => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -621,6 +707,7 @@ impl App {
         match f {
             Field::Name => self.set(|c| c.general.name = t),
             Field::Font => self.set(|c| c.look.font = t),
+            Field::Discord if t.is_empty() || smooth_core::discord::is_id(&t) => self.set(|c| c.feeds.discord = t),
             _ => {}
         }
     }

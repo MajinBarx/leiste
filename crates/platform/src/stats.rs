@@ -1,5 +1,7 @@
 //! Processor, memory, disks, network traffic. Read only while something shows them.
 use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -25,6 +27,8 @@ pub struct Disk {
 pub struct Stats {
     /// 0–1.
     pub cpu: f32,
+    /// Degrees Celsius of the processor, where something measures them.
+    pub heat: Option<f32>,
     pub mem_used: u64,
     pub mem_total: u64,
     pub disks: Vec<Disk>,
@@ -49,6 +53,27 @@ pub struct Sampler {
     per_process: HashMap<u32, (u64, u64)>,
     process_total: u64,
     top_at: Option<Instant>,
+    /// Nobody has answered about the temperature. Not before then again.
+    heat_again: Option<Instant>,
+}
+
+/// What the MCP plugin of FanControl answers on this computer. It only ever gets asked to read.
+/// shortcut: the plugin's usual port and no token; a setting when somebody has changed them.
+fn ask_fancontrol() -> Option<String> {
+    let time = Duration::from_millis(400);
+    let mut s = TcpStream::connect_timeout(&([127, 0, 0, 1], 48620).into(), time).ok()?;
+    s.set_read_timeout(Some(time)).ok()?;
+    s.set_write_timeout(Some(time)).ok()?;
+    let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_temperatures","arguments":{}}}"#;
+    write!(
+        s,
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:48620\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .ok()?;
+    let mut answer = vec![];
+    s.take(1 << 20).read_to_end(&mut answer).ok()?;
+    String::from_utf8(answer).ok()?.split_once("\r\n\r\n").map(|a| a.1.to_string())
 }
 
 fn ft(t: FILETIME) -> u64 {
@@ -64,7 +89,15 @@ fn cpu_times() -> (u64, u64) {
 }
 
 impl Sampler {
-    pub fn sample(&mut self, disks: bool, disk_activity: bool) -> Stats {
+    fn heat(&mut self) -> Option<f32> {
+        if self.heat_again.is_some_and(|t| Instant::now() < t) {
+            return None;
+        }
+        let t = ask_fancontrol().and_then(|a| smooth_core::heat::processor(&a));
+        self.heat_again = t.is_none().then(|| Instant::now() + Duration::from_secs(15));
+        t
+    }
+    pub fn sample(&mut self, disks: bool, disk_activity: bool, heat: bool) -> Stats {
         let (idle, total) = cpu_times();
         let (di, dt) = (idle.saturating_sub(self.cpu.0), total.saturating_sub(self.cpu.1));
         let first = self.cpu.1 == 0;
@@ -87,7 +120,8 @@ impl Sampler {
         } else {
             self.drives.clear();
         }
-        Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: list, down, up }
+        let heat = if heat { self.heat() } else { None };
+        Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, heat, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: list, down, up }
     }
 
     /// Partitions of one drive share its activity, as in Task Manager.
@@ -261,7 +295,7 @@ mod tests {
     fn sample_skips_disks_and_clears_drive_history_when_unused() {
         let mut s = Sampler::default();
         s.drives.insert(0, (10, 20));
-        let out = s.sample(false, false);
+        let out = s.sample(false, false, false);
         assert!(out.disks.is_empty());
         assert!(s.drives.is_empty());
     }

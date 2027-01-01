@@ -31,8 +31,13 @@ jobs:
       - run: cargo test --workspace --locked
       - run: cargo build --release --locked -p smooth-shell
       - name: It says what it should
-        run: test "$(target/release/leiste.exe --version | tr -d '\r')" = "Leiste ${TAG#v}"
-      - run: mkdir out && cp target/release/leiste.exe notes.md out && cd out && sha256sum -t leiste.exe > SHA256SUMS.txt
+        run: test "$(target/release/lasur.exe --version | tr -d '\r')" = "Lasur ${TAG#v}"
+      # Up to 0.7.8 it was called Leiste, and those copies only take a file of that name that answers with it.
+      - name: The same file under the name from before
+        run: |
+          cp target/release/lasur.exe target/release/leiste.exe
+          test "$(target/release/leiste.exe --version | tr -d '\r')" = "Leiste ${TAG#v}"
+      - run: mkdir out && cp target/release/lasur.exe target/release/leiste.exe notes.md out && cd out && sha256sum -t lasur.exe leiste.exe > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: release
@@ -63,6 +68,6 @@ jobs:
       - name: Attest build provenance
         uses: actions/attest@v4
         with:
-          subject-path: out/leiste.exe
+          subject-path: out/*.exe
       # Running copies look for a file of this name, and compare it with the sum GitHub keeps.
-      - run: gh release create "$TAG" out/leiste.exe out/SHA256SUMS.txt --verify-tag --title "Leiste ${TAG#v}" --notes-file out/notes.md
+      - run: gh release create "$TAG" out/lasur.exe out/leiste.exe out/SHA256SUMS.txt --verify-tag --title "Lasur ${TAG#v}" --notes-file out/notes.md

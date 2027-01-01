@@ -37,8 +37,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup update stable --no-self-update && rustup default stable
       - run: cargo build --release --locked -p smooth-shell
-      - run: target\release\leiste.exe --version
+      - run: target\release\lasur.exe --version
       - uses: actions/upload-artifact@v4
         with:
-          name: leiste-x64
-          path: target/release/leiste.exe
+          name: lasur-x64
+          path: target/release/lasur.exe

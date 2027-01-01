@@ -9,11 +9,19 @@ pub static SIZE: AtomicI32 = AtomicI32::new(64);
 /// Pictures that came with notifications.
 pub const FACE: &str = "face:";
 
+/// Somebody in a call; what follows is the address of their picture.
+pub const WHO: &str = "who:";
+
 /// The folder on the bar.
 pub const FOLDER: &str = "folder:";
 
 /// Pictures to look at closely: only a few of them are kept.
 pub const BIG: &str = "big:";
+
+/// Like `load`, but never from the network: for made-up data.
+pub fn local(key: &str) -> Option<Pixels> {
+    (!key.starts_with(WHO)).then(|| load(key, None)).flatten()
+}
 
 /// Slow; runs on a worker thread. `window` is one of the app's, if it has any.
 pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
@@ -26,11 +34,17 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     if key == FOLDER {
         return image::decode(smooth_platform::desk::FOLDER, 128).ok();
     }
+    if key == smooth_core::tasks::BROWSER {
+        return image::decode(include_bytes!("../res/browser.png"), 128).ok();
+    }
     if let Some(p) = key.strip_prefix("wall:") {
         return image::load(p, 280).ok();
     }
     if let Some(p) = key.strip_prefix(FACE) {
         return image::load(p, 128).ok();
+    }
+    if let Some(url) = key.strip_prefix(WHO) {
+        return image::decode(&smooth_platform::web::fetch(url, 4 << 20, |_| {}).ok()?, 128).ok();
     }
     if key.starts_with("tray:") || key.is_empty() {
         return None;

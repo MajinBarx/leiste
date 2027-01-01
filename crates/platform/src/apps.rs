@@ -1,6 +1,6 @@
 //! Installed apps, their icons, and what is pinned to the Windows taskbar.
 use crate::image::{self, Pixels};
-use crate::util::{reg_bytes, reg_keys, reg_text, reg_u32, take};
+use crate::util::{reg_bytes, reg_delete, reg_keys, reg_names, reg_text, reg_u32, take};
 use crate::Post;
 use smooth_core::removal::{self, Entries, Entry, Remove};
 use smooth_core::tasks::Shortcut;
@@ -303,7 +303,22 @@ fn steam_icon(app: &str, px: i32) -> Option<Pixels> {
     }
 }
 
+/// `family_publisher!app`, as opposed to a path or the id of an ordinary program.
+fn is_packaged(id: &str) -> bool {
+    id.split_once('!').is_some_and(|(family, app)| !app.is_empty() && family.contains('_') && !family.contains('\\'))
+}
+fn activate(id: &str) -> bool {
+    unsafe {
+        let Ok(a) = CoCreateInstance::<_, IApplicationActivationManager>(&ApplicationActivationManager, None, CLSCTX_ALL) else { return false };
+        // Or its window would open behind the others.
+        let _ = CoAllowSetForegroundWindow(&a, None);
+        a.ActivateApplication(&HSTRING::from(id), None, AO_NONE).is_ok()
+    }
+}
 pub fn launch(id: &str, admin: bool) -> bool {
+    if id == smooth_core::tasks::BROWSER {
+        return std::env::current_exe().is_ok_and(|e| std::process::Command::new(e).arg("--browse").spawn().is_ok());
+    }
     if id.starts_with("steam:") {
         return crate::util::open(id);
     }
@@ -315,6 +330,10 @@ pub fn launch(id: &str, admin: bool) -> bool {
             return crate::util::run(&target, &args, true);
         }
         return crate::util::run(&format!("shell:AppsFolder\\{id}"), "", true);
+    }
+    // The usual way needs Explorer. This one can take long if it fails, so not for the interface.
+    if !admin && crate::alone::on() && is_packaged(id) && activate(id) {
+        return true;
     }
     crate::util::run(&if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") }, "", admin)
 }
@@ -464,6 +483,86 @@ impl Drop for Source {
     }
 }
 
+/// Start what starts with Windows, which is Explorer's job if there is one. `runonce.exe /AlternateShellStartup` is meant for
+/// that, but also starts what is switched off in Task Manager.
+pub fn run_startup() {
+    use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    let mut session = 0;
+    let _ = unsafe { ProcessIdToSessionId(std::process::id(), &mut session) };
+    // Explorer looks at these, and would start everything once more when it comes back.
+    let new = ["RunStuffHasBeenRun", "StartupHasBeenRun"].map(|m| crate::util::reg_mark(&format!(r"{EXPLORER}\SessionInfo\{session}\{m}")));
+    if !new[0] {
+        return;
+    }
+    // shortcut: what is to run once for the whole computer is left for the next sign-in with Explorer, as only an administrator can delete it.
+    let once = format!(r"{WINDOWS}\RunOnce");
+    let mut lines = vec![];
+    for name in reg_names(HKEY_CURRENT_USER, &once) {
+        lines.extend(reg_text(HKEY_CURRENT_USER, &once, &name));
+        reg_delete(HKEY_CURRENT_USER, &once, &name);
+    }
+    lines.extend(startup_lines());
+    for l in lines {
+        let (exe, args) = removal::split(&l, |p| Path::new(p).is_file());
+        crate::util::run(&exe, &args, false);
+    }
+    let dirs = [(&FOLDERID_Startup, HKEY_CURRENT_USER), (&FOLDERID_CommonStartup, HKEY_LOCAL_MACHINE)];
+    for (dir, root) in dirs.iter().filter_map(|(id, root)| Some((known_dir(id)?, *root))) {
+        for f in startup_files(&dir, |name| reg_bytes(root, &format!(r"{SWITCHES}\StartupFolder"), name)) {
+            crate::util::open(&f.to_string_lossy());
+        }
+    }
+    // shortcut: they open like from the Start menu, some with a window. Only Windows can tell them that it is signing in.
+    for id in startup_apps() {
+        activate(&id);
+    }
+}
+const WINDOWS: &str = r"Software\Microsoft\Windows\CurrentVersion";
+const EXPLORER: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer";
+/// Where Task Manager keeps what it has switched off.
+const SWITCHES: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved";
+/// An odd first byte means off.
+fn switched_on(switch: Option<Vec<u8>>) -> bool {
+    switch.is_none_or(|b| b.first().is_none_or(|b| b & 1 == 0))
+}
+/// The command lines in the registry.
+fn startup_lines() -> Vec<String> {
+    let wow = r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run";
+    let (run, policy) = (format!(r"{WINDOWS}\Run"), format!(r"{WINDOWS}\Policies\Explorer\Run"));
+    // What an administrator has set has no switch.
+    let keys = [(HKEY_LOCAL_MACHINE, policy.as_str(), ""), (HKEY_CURRENT_USER, &policy, ""), (HKEY_LOCAL_MACHINE, &run, "Run"), (HKEY_LOCAL_MACHINE, wow, "Run32"), (HKEY_CURRENT_USER, &run, "Run")];
+    let mut out = vec![];
+    for (root, key, switch) in keys {
+        let on = |name: &String| switch.is_empty() || switched_on(reg_bytes(root, &format!(r"{SWITCHES}\{switch}"), name));
+        out.extend(reg_names(root, key).iter().filter(|n| on(n)).filter_map(|n| reg_text(root, key, n)).filter(|l| !l.trim().is_empty()));
+    }
+    out
+}
+/// The Store apps, by the id they are started with.
+fn startup_apps() -> Vec<String> {
+    let data = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData";
+    // 2 is on, 4 is on because an administrator says so.
+    let on = |family: &String| {
+        let key = format!(r"{data}\{family}");
+        reg_keys(HKEY_CURRENT_USER, &key).iter().any(|task| matches!(reg_u32(HKEY_CURRENT_USER, &format!(r"{key}\{task}"), "State"), Some(2 | 4)))
+    };
+    let families: Vec<_> = reg_keys(HKEY_CURRENT_USER, data).into_iter().filter(on).collect();
+    if families.is_empty() {
+        return vec![];
+    }
+    let apps = installed();
+    families.iter().filter_map(|f| apps.iter().find(|a| a.id.split_once('!').is_some_and(|i| i.0 == f)).map(|a| a.id.clone())).collect()
+}
+fn startup_files(dir: &Path, switch: impl Fn(&str) -> Option<Vec<u8>>) -> Vec<PathBuf> {
+    let mut v: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    v.retain(|p| {
+        let name = p.file_name().unwrap_or_default().to_string_lossy();
+        p.is_file() && !name.eq_ignore_ascii_case("desktop.ini") && switched_on(switch(&name))
+    });
+    v.sort();
+    v
+}
+
 fn known_dir(id: &GUID) -> Option<PathBuf> {
     unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok().map(take).filter(|p| !p.is_empty()).map(PathBuf::from) }
 }
@@ -529,6 +628,34 @@ mod tests {
         let cmd = format!("{}\\system32\\cmd.exe", std::env::var("SystemRoot").unwrap());
         let v = own_targets(vec![(a("Build prompt", &cmd), true), (a("Mail", r"C:\B\brave.exe"), true), (a("Brave", r"C:\B\brave.exe"), false), (a("Discord", r"C:\D\Update.exe"), true)]);
         assert_eq!(v.iter().map(|a| a.target.is_empty()).collect::<Vec<_>>(), [true, true, false, false]);
+    }
+    #[test]
+    fn what_is_switched_off_does_not_start() {
+        let dir = std::env::temp_dir().join(format!("lasur-startup-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("folder")).unwrap();
+        for f in ["b.lnk", "a.lnk", "off.lnk", "on.lnk", "Desktop.ini"] {
+            std::fs::write(dir.join(f), "").unwrap();
+        }
+        let switch = |n: &str| [("off.lnk", vec![3, 0]), ("on.lnk", vec![2, 0])].into_iter().find(|s| s.0 == n).map(|s| s.1);
+        let names: Vec<_> = startup_files(&dir, switch).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(names, ["a.lnk", "b.lnk", "on.lnk"]);
+    }
+    #[test]
+    #[ignore = "shows what would start on this computer"]
+    fn show_startup() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        for l in startup_lines() {
+            println!("{:?}", removal::split(&l, |p| Path::new(p).is_file()));
+        }
+        println!("{:?}", startup_apps());
+    }
+    #[test]
+    fn packaged_apps_are_told_from_programs() {
+        assert!(is_packaged("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"));
+        for id in ["Microsoft.Windows.Explorer", r"{6D809377-6AF0-444B-8957-A3773F02200E}\Wow! Game_1\x.exe", r"C:\a_b!c.exe", "a_b!"] {
+            assert!(!is_packaged(id), "{id}");
+        }
     }
     #[test]
     fn programs_with_and_without_an_icon() {

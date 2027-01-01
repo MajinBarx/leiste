@@ -1,5 +1,6 @@
 //! Dragging files from the desktop, onto it, and onto what lies there. What happens to them is up to Windows: every folder,
 //! the bin and every program knows what to do with what is dropped on it.
+use crate::folder::{self, Id};
 use crate::util::take;
 use crate::{alone, desk};
 use std::cell::{Cell, RefCell};
@@ -178,6 +179,141 @@ fn target(view: HWND) -> IDropTarget {
     Target { view, data: Default::default(), here: Cell::new(false), over: Default::default(), helper }.into()
 }
 
+/// A window with files: what lies where, and what happens to files that are dropped there.
+pub trait Ground {
+    /// Whose place it is at a point of the window. Asked again and again while something is held over it.
+    fn under(&self, at: (i32, i32)) -> Option<Id>;
+    fn mark(&self, on: Option<Id>);
+    /// Files from a disk to a folder on a disk, so that it can be taken back.
+    fn take(&self, what: Vec<Id>, to: Id, moved: bool);
+}
+#[implement(IDropTarget)]
+struct Files {
+    view: HWND,
+    ground: Box<dyn Ground>,
+    data: RefCell<Option<IDataObject>>,
+    over: RefCell<Option<(Id, Option<IDropTarget>)>>,
+    right: Cell<bool>,
+    helper: Option<IDropTargetHelper>,
+}
+impl Files_Impl {
+    fn at(&self, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: &mut DROPEFFECT) -> Result<()> {
+        unsafe {
+            let mut p = on_screen(pt);
+            let _ = ScreenToClient(self.view, &mut p);
+            let under = self.ground.under((p.x, p.y));
+            let before = self.over.take();
+            let now = match (before, under) {
+                (Some((id, t)), Some(u)) if id == u => {
+                    match &t {
+                        Some(t) => t.DragOver(keys, *pt, effect)?,
+                        None => *effect = DROPEFFECT_NONE,
+                    }
+                    Some((id, t))
+                }
+                (before, under) => {
+                    if let Some(t) = before.and_then(|b| b.1) {
+                        let _ = t.DragLeave();
+                    }
+                    let allowed = *effect;
+                    *effect = DROPEFFECT_NONE;
+                    let data = self.data.borrow().clone();
+                    under.map(|id| {
+                        let t = folder::takes(self.view, &id).filter(|t| {
+                            *effect = allowed;
+                            t.DragEnter(data.as_ref(), keys, *pt, effect).is_ok()
+                        });
+                        (id, t)
+                    })
+                }
+            };
+            // They are there already.
+            if *effect == DROPEFFECT_MOVE && now.as_ref().is_some_and(|n| self.already(&n.0)) {
+                *effect = DROPEFFECT_NONE;
+            }
+            self.ground.mark(now.as_ref().filter(|n| n.1.is_some() && *effect != DROPEFFECT_NONE).map(|n| n.0.clone()));
+            *self.over.borrow_mut() = now;
+            Ok(())
+        }
+    }
+    fn already(&self, at: &Id) -> bool {
+        let dir = at.path().map(PathBuf::from);
+        dir.is_some_and(|d| self.data.borrow().as_ref().is_some_and(|x| lie_in(x, &[d])))
+    }
+    fn end(&self) -> Option<(Id, Option<IDropTarget>)> {
+        self.data.take();
+        self.ground.mark(None);
+        self.over.take()
+    }
+}
+impl IDropTarget_Impl for Files_Impl {
+    fn DragEnter(&self, d: Ref<IDataObject>, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+        let effect = unsafe { &mut *effect };
+        *self.data.borrow_mut() = d.cloned();
+        self.over.take();
+        self.right.set(keys.0 & 2 != 0);
+        let r = self.at(keys, pt, effect);
+        if let Some(h) = &self.helper {
+            let _ = unsafe { h.DragEnter(self.view, d.as_ref(), &on_screen(pt), *effect) };
+        }
+        r
+    }
+    fn DragOver(&self, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+        let effect = unsafe { &mut *effect };
+        self.right.set(keys.0 & 2 != 0);
+        let r = self.at(keys, pt, effect);
+        if let Some(h) = &self.helper {
+            let _ = unsafe { h.DragOver(&on_screen(pt), *effect) };
+        }
+        r
+    }
+    fn DragLeave(&self) -> Result<()> {
+        if let Some(h) = &self.helper {
+            let _ = unsafe { h.DragLeave() };
+        }
+        if let Some(t) = self.end().and_then(|o| o.1) {
+            let _ = unsafe { t.DragLeave() };
+        }
+        Ok(())
+    }
+    fn Drop(&self, d: Ref<IDataObject>, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+        let effect = unsafe { &mut *effect };
+        let allowed = *effect;
+        self.at(keys, pt, effect)?;
+        if let Some(h) = &self.helper {
+            let _ = unsafe { h.Drop(d.as_ref(), &on_screen(pt), *effect) };
+        }
+        let Some((to, Some(t))) = self.end() else {
+            *effect = DROPEFFECT_NONE;
+            return Ok(());
+        };
+        unsafe {
+            if *effect == DROPEFFECT_NONE {
+                return t.DragLeave();
+            }
+            // With the right button Windows asks what is to be done, and only it can do some of that.
+            let ours = !self.right.get() && matches!(*effect, DROPEFFECT_COPY | DROPEFFECT_MOVE) && folder::is_dir(&to);
+            if let Some(files) = d.as_ref().filter(|_| ours).and_then(crate::fileops::files_in) {
+                t.DragLeave()?;
+                self.ground.take(files, to, *effect == DROPEFFECT_MOVE);
+                // Whoever dragged them here must not delete them: they are moved by us.
+                *effect = DROPEFFECT_NONE;
+                return Ok(());
+            }
+            *effect = allowed;
+            t.Drop(d.as_ref(), keys, *pt, effect)
+        }
+    }
+}
+/// From now on files can be dropped on a window with files.
+pub fn accept_files(view: HWND, ground: Box<dyn Ground>) -> Result<()> {
+    unsafe { RegisterDragDrop(view, &files_target(view, ground)) }
+}
+fn files_target(view: HWND, ground: Box<dyn Ground>) -> IDropTarget {
+    let helper = unsafe { CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER) }.ok();
+    Files { view, ground, data: Default::default(), over: Default::default(), right: Cell::new(false), helper }.into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,7 +325,7 @@ mod tests {
     #[test]
     fn a_file_goes_into_the_folder_it_is_dropped_on() {
         const BUTTON: MODIFIERKEYS_FLAGS = MODIFIERKEYS_FLAGS(1);
-        let dir = std::env::temp_dir().join(format!("leiste-drag-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lasur-drag-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("Ordner")).unwrap();
         ["a.txt", "b.txt", "c.txt"].iter().for_each(|f| std::fs::write(dir.join(f), f).unwrap());
         let at = dir.clone();

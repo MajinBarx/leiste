@@ -35,8 +35,15 @@ fn status(code: u32) -> HRESULT {
     HRESULT(0x8019_0000u32 as i32 | code as i32)
 }
 
+/// Send a form. What the server has against it is in the error.
+pub fn post(url: &str, form: &str) -> Result<String> {
+    request(url, Some(form), LIMIT, |_| {}).map(|b| String::from_utf8_lossy(&b).into_owned())
+}
 /// Not more than about `limit` bytes. `so_far` hears how many there are.
-pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+pub fn fetch(url: &str, limit: usize, so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+    request(url, None, limit, so_far)
+}
+fn request(url: &str, form: Option<&str>, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
     unsafe {
         let wide: Vec<u16> = url.encode_utf16().collect();
         // A length of 0 tells WinHTTP to look for a terminating NUL, which wide does not have.
@@ -53,17 +60,20 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
         // SAFETY: the host pointer lies inside wide, which outlives this block.
         let after = u.lpszHostName.0.offset_from(wide.as_ptr()) as usize + u.dwHostNameLength as usize;
         let path = HSTRING::from_wide(&request_path(&wide[after..]));
-        let agent = HSTRING::from(concat!("Leiste/", env!("CARGO_PKG_VERSION")));
+        let agent = HSTRING::from(concat!("Lasur/", env!("CARGO_PKG_VERSION")));
         let s = Handle::new(WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
         WinHttpSetTimeouts(s.0, 5000, 5000, 5000, 10000)?;
         // No compression: with it, reading fails on some machines, and the documents are small.
         let c = Handle::new(WinHttpConnect(s.0, &host, u.nPort, 0))?;
-        let r = Handle::new(WinHttpOpenRequest(c.0, w!("GET"), &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
-        WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;
+        let r = Handle::new(WinHttpOpenRequest(c.0, if form.is_some() { w!("POST") } else { w!("GET") }, &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+        let kind: Vec<u16> = form.map_or(vec![], |_| "Content-Type: application/x-www-form-urlencoded".encode_utf16().collect());
+        let body = form.unwrap_or("").as_bytes();
+        let (head, text) = (form.map(|_| kind.as_slice()), form.map(|_| body.as_ptr() as *const c_void));
+        WinHttpSendRequest(r.0, head, text, body.len() as u32, body.len() as u32, 0)?;
         WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
         let (mut code, mut n) = (0u32, 4u32);
         WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some(&mut code as *mut _ as _), &mut n, std::ptr::null_mut())?;
-        if code != 200 {
+        if code != 200 && form.is_none() {
             return Err(Error::new(status(code), format!("HTTP {code}")));
         }
         let mut out = vec![];
@@ -76,6 +86,10 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
             }
             out.extend_from_slice(&b[..n as usize]);
             so_far(out.len());
+        }
+        if code != 200 {
+            let why: String = String::from_utf8_lossy(&out).chars().take(200).collect();
+            return Err(Error::new(status(code), format!("HTTP {code} {why}")));
         }
         Ok(out)
     }

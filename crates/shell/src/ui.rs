@@ -3,6 +3,7 @@
 use crate::state::*;
 use smooth_compose::{Align, Bitmap, Painter, TextStyle};
 use smooth_core::color::{Color, Palette};
+use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
@@ -47,7 +48,11 @@ pub mod g {
     pub const COPY: char = '\u{E8C8}';
     pub const PASTE: char = '\u{E77F}';
     pub const CAMERA: char = '\u{E722}';
+    pub const MINIMIZE: char = '\u{E921}';
+    pub const HANG_UP: char = '\u{E778}';
+    pub const PHONE: char = '\u{E717}';
     pub const MIC: char = '\u{E720}';
+    pub const MIC_OFF: char = '\u{F781}';
     pub const SUN: char = '\u{E706}';
     pub const NIGHT: char = '\u{F08C}';
     pub const TIMER: char = '\u{E916}';
@@ -79,6 +84,8 @@ pub mod g {
     pub const STASH: char = '\u{F0E3}';
     pub const SCREEN: char = '\u{E7F4}';
     pub const PLACE: char = '\u{E707}';
+    pub const GRID: char = '\u{E80A}';
+    pub const MUSIC: char = '\u{E8D6}';
     pub const CAST: char = '\u{EC15}';
     pub const PICKER: char = '\u{EF3C}';
     pub const EDIT: char = '\u{E70F}';
@@ -93,6 +100,8 @@ pub enum Role {
     Button,
     Toggle(bool),
     Radio(bool),
+    /// One of many that can be chosen together.
+    Row(bool),
     Slider,
     Field,
 }
@@ -166,6 +175,8 @@ pub struct Out {
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,
     pub sprites: Vec<Sprite>,
+    /// A ring that spreads once from around a picture.
+    pub pulse: Option<(Rect, Color)>,
     pub wave: Option<(Rect, Color)>,
     pub thumbs: Vec<(isize, Rect)>,
     /// Text too long for its place: it scrolls by.
@@ -245,6 +256,17 @@ impl<'a, 'p> Ui<'a, 'p> {
     pub fn icon_button(&mut self, r: Rect, glyph: char, label: &str, act: Act) -> &mut Spot {
         self.p.icon(glyph, r, 15.0, self.c.dim);
         self.spot(r, label, r.h / 2.0, act)
+    }
+    /// Turns the microphone off and on, while somebody listens.
+    pub fn microphone(&mut self, r: Rect) {
+        let Some((by, muted)) = &self.st.in_use.talk else { return };
+        let (glyph, col, label) = if *muted { (g::MIC_OFF, self.c.bad, tr("Unmute microphone")) } else { (g::MIC, self.c.warn, tr("Mute microphone")) };
+        self.p.fill(r, r.h / 2.0, col.alpha(0.18));
+        self.p.icon(glyph, r, 14.0, col);
+        let by = if by.is_empty() { String::new() } else { tr("{} is listening").replace("{}", &self.st.app_name(by)) };
+        let s = self.spot(r, label, r.h / 2.0, Act::Microphone);
+        s.tip = Some(if by.is_empty() { label.into() } else { format!("{label} · {by}") });
+        s.detail = by;
     }
     pub fn button(&mut self, r: Rect, glyph: Option<char>, label: &str, kind: Kind, act: Act) -> &mut Spot {
         let (bg, fg) = match kind {

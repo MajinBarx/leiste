@@ -2,11 +2,14 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt;
+use std::path::Path;
 
-/// Where releases come from.
+/// Where releases come from. The project still has its name from before there.
 pub const REPO: &str = "MajinBarx/leiste";
+/// Once it gets the new one, GitHub sends everybody on, and its answers name that.
+const LATER: &str = "MajinBarx/lasur";
 /// The file of a release that is the program.
-const FILE: &str = "leiste.exe";
+const FILE: &str = "lasur.exe";
 /// Nothing this program has a reason to be bigger than.
 pub const LARGEST: u64 = 64 << 20;
 
@@ -22,6 +25,16 @@ impl Version {
     /// The one that is running.
     pub fn own() -> Version {
         Version::parse(env!("CARGO_PKG_VERSION")).unwrap_or_default()
+    }
+}
+/// What a program says it is when asked for its version. Up to 0.7.8 the updater only takes a file that still answers with the
+/// name from before, and it puts that file in the place of its own `leiste.exe`.
+pub fn called(exe: &Path) -> &'static str {
+    let old = exe.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().starts_with(&crate::BEFORE.to_lowercase()));
+    if old {
+        crate::BEFORE
+    } else {
+        crate::APP
     }
 }
 impl fmt::Display for Version {
@@ -68,9 +81,11 @@ pub fn read(json: &str) -> Option<Release> {
         sum: digest.strip_prefix("sha256:")?.into(),
         page: text(&v, "html_url"),
     };
-    let ours = r.url.starts_with(&format!("https://github.com/{REPO}/releases/download/"))
-        && r.api.starts_with(&format!("https://api.github.com/repos/{REPO}/releases/assets/"))
-        && r.page.starts_with(&format!("https://github.com/{REPO}/releases/"));
+    let ours = [REPO, LATER].iter().any(|repo| {
+        r.url.starts_with(&format!("https://github.com/{repo}/releases/download/"))
+            && r.api.starts_with(&format!("https://api.github.com/repos/{repo}/releases/assets/"))
+            && r.page.starts_with(&format!("https://github.com/{repo}/releases/"))
+    });
     let whole = r.sum.len() == 64 && r.sum.bytes().all(|b| b.is_ascii_hexdigit()) && (1..=LARGEST).contains(&r.size);
     (ours && whole).then_some(r)
 }
@@ -152,15 +167,19 @@ impl Memory {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_file_with_the_old_name_answers_with_it() {
+        assert_eq!([r"C:\X\leiste.new.exe", r"C:\X\Leiste (1).exe", r"C:\Leiste\lasur.new.exe", r"C:\X\other.exe"].map(|p| called(Path::new(p))), ["Leiste", "Leiste", "Lasur", "Lasur"]);
+    }
 
     fn answer(change: impl Fn(&mut Value)) -> Option<Release> {
         let mut v = serde_json::json!({
             "tag_name": "v0.3.0", "draft": false, "prerelease": false, "html_url": "https://github.com/MajinBarx/leiste/releases/tag/v0.3.0",
             "body": "## New\r\n\r\n- **Updates** from the [program](https://x.y/z) itself,\r\n  with `notes`\r\n* Second\r\n\r\nThanks!\r\n",
             "assets": [{
-                "name": "leiste.exe", "size": 3000000, "digest": "sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
+                "name": "lasur.exe", "size": 3000000, "digest": "sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
                 "url": "https://api.github.com/repos/MajinBarx/leiste/releases/assets/1",
-                "browser_download_url": "https://github.com/MajinBarx/leiste/releases/download/v0.3.0/leiste.exe",
+                "browser_download_url": "https://github.com/MajinBarx/leiste/releases/download/v0.3.0/lasur.exe",
             }],
         });
         change(&mut v);
@@ -188,12 +207,16 @@ mod tests {
     #[test]
     fn not_a_release() {
         assert_eq!(answer(|v| v["prerelease"] = true.into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["name"] = "leiste-arm64.exe".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["name"] = "lasur-arm64.exe".into()), None);
         assert_eq!(answer(|v| v["assets"][0]["digest"] = Value::Null), None);
         assert_eq!(answer(|v| v["assets"][0]["digest"] = "sha256:12".into()), None);
         assert_eq!(answer(|v| v["assets"][0]["size"] = (1u64 << 40).into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "https://github.com/MajinBarx/leiste-shell/releases/download/v0.3.0/leiste.exe".into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "http://github.com/MajinBarx/leiste/releases/download/v0.3.0/leiste.exe".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "https://github.com/MajinBarx/leiste-shell/releases/download/v0.3.0/lasur.exe".into()), None);
+        // After the move, but not half of it.
+        let moved = |v: &mut Value| *v = serde_json::from_str(&v.to_string().replace("MajinBarx/leiste", "MajinBarx/lasur")).unwrap();
+        assert!(answer(moved).is_some());
+        assert_eq!(answer(|v| v["html_url"] = "https://github.com/MajinBarx/lasur/releases/tag/v0.3.0".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "http://github.com/MajinBarx/leiste/releases/download/v0.3.0/lasur.exe".into()), None);
         assert_eq!(read(r#"{"message": "Not Found"}"#), None);
     }
     #[test]

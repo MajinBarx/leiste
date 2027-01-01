@@ -171,7 +171,7 @@ mod tests {
     }
     #[test]
     fn a_stored_shortcut_is_followed() {
-        let out = std::env::temp_dir().join(format!("leiste-jump-{}.txt", std::process::id()));
+        let out = std::env::temp_dir().join(format!("lasur-jump-{}.txt", std::process::id()));
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();

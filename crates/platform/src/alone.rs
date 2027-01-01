@@ -1,7 +1,7 @@
 //! Being the shell without Explorer, for as long as a trial lasts.
 //!
 //! Before Explorer is asked to end, a file is written. As long as it exists, Explorer is ours to bring back: on exit,
-//! by the guard process, or on the next start. Nothing is registered anywhere, so signing in again always starts it.
+//! by the guard process, or on the next start. Nothing is registered for that, so signing in again starts it.
 use crate::desk::{self, Look};
 use crate::image::Pixels;
 use crate::taskbar::explorer_bars;
@@ -53,12 +53,46 @@ fn finish(p: HANDLE, patience: Duration) {
         let _ = CloseHandle(p);
     }
 }
-fn nobody() -> bool {
+/// The part of Windows that Store apps and the settings need when there is no Explorer, if it is the shell window's owner.
+fn host() -> Option<u32> {
+    let pid = wins::pid(unsafe { GetShellWindow() });
+    crate::util::process_path(pid).filter(|p| is_host(p)).map(|_| pid)
+}
+fn is_host(path: &str) -> bool {
+    path.to_lowercase().ends_with("\\system32\\shellappruntime.exe")
+}
+/// It has to be there before our desktop, as it wants the shell window for itself. Without it only those apps are missing.
+/// `lost`: it has ended. Windows then starts Explorer, which only opens a folder as long as we are there.
+fn start_host(lost: impl FnOnce() + Send + 'static) {
+    let Ok(mut c) = plain(windows_dir().join("System32\\ShellAppRuntime.exe")).spawn() else { return };
+    if !until(Duration::from_secs(5), || host() == Some(c.id())) {
+        let _ = c.kill();
+        let _ = c.wait();
+        return;
+    }
+    crate::util::thread("host", move || {
+        let _ = c.wait();
+        lost();
+    });
+}
+/// As long as it has the shell window, Explorer would only open a folder.
+fn end_host() {
+    if let Some(p) = host().and_then(|pid| unsafe { OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, pid) }.ok()) {
+        finish(p, Duration::ZERO);
+    }
+}
+/// Whether nobody at all is the shell.
+pub fn nobody() -> bool {
     explorer_bars().is_empty() && unsafe { GetShellWindow() }.is_invalid()
+}
+/// The same, also when a copy of ours has died and its host still has the shell window.
+pub fn deserted() -> bool {
+    nobody() || explorer_bars().is_empty() && host().is_some_and(|h| !wins::started_by(h).is_some_and(|p| wins::is_ours(&p)))
 }
 
 /// Ask Explorer to end and take its place. Only call this once the guard is there. After an error call `bring_back`.
-pub fn begin() -> std::result::Result<(), &'static str> {
+/// `lost` is called if the trial has to end early.
+pub fn begin(lost: impl FnOnce() + Send + 'static) -> std::result::Result<(), &'static str> {
     // What "Exit Explorer" posts, the hidden entry in the menu of the taskbar. Ended like this Windows does not start it again.
     const EXIT: u32 = WM_USER + 436;
     let Some(bar) = explorer_bars().first().copied() else { return Err("Explorer is not running") };
@@ -84,6 +118,21 @@ pub fn begin() -> std::result::Result<(), &'static str> {
     if !nobody() {
         return Err("Windows started Explorer again");
     }
+    become_shell(show, lost)
+}
+/// Be the shell when there is no Explorer yet, right after signing in. What an earlier copy has left behind is replaced.
+pub fn take(lost: impl FnOnce() + Send + 'static) -> std::result::Result<(), &'static str> {
+    // It would make the next usual copy look for an Explorer that is not wanted.
+    let _ = std::fs::remove_file(note());
+    end_host();
+    if !until(Duration::from_secs(3), nobody) {
+        return Err("Explorer is running");
+    }
+    let Some(show) = desktop() else { return Err("The desktop could not be prepared") };
+    become_shell(show, lost)
+}
+fn become_shell(show: Sender<Sender<bool>>, lost: impl FnOnce() + Send + 'static) -> std::result::Result<(), &'static str> {
+    start_host(lost);
     let (tx, rx) = channel();
     if show.send(tx).is_err() || rx.recv_timeout(Duration::from_secs(5)) != Ok(true) {
         return Err("Windows did not accept another desktop");
@@ -103,27 +152,33 @@ pub fn begin() -> std::result::Result<(), &'static str> {
 /// See to it that Explorer comes back, if it is ours to bring back. Not from the process that has the desktop: as long
 /// as there is one, Explorer would only open a folder.
 pub fn bring_back() {
+    if note().exists() {
+        fetch(|| note().exists());
+    }
+}
+/// Bring Explorer back although nobody has written down that it is missing. The same rule applies.
+pub fn fetch_explorer() {
+    fetch(|| true);
+}
+fn fetch(missing: impl Fn() -> bool) {
     unsafe {
-        if !note().exists() || GetSystemMetrics(SM_SHUTTINGDOWN) != 0 {
+        if GetSystemMetrics(SM_SHUTTINGDOWN) != 0 {
             return;
         }
         // Another copy may be doing the same. A second Explorer would open a folder.
         let Ok(turn) = CreateMutexW(None, false, w!("Local\\LeisteExplorer")) else { return };
         WaitForSingleObject(turn, 45_000);
         let back = || !explorer_bars().is_empty();
+        end_host();
         // Windows starts it by itself when the process with the desktop ends, and after somebody has signed in.
-        let mut there = !note().exists() || until(Duration::from_secs(4), back);
+        let mut there = !missing() || until(Duration::from_secs(4), back);
         for _ in 0..3 {
             if there {
                 break;
             }
+            end_host();
             if GetShellWindow().is_invalid() {
-                let mut c = std::process::Command::new(explorer());
-                // Every program it starts would inherit these.
-                std::env::vars_os().filter(|(k, _)| k.to_string_lossy().starts_with("SMOOTH_")).for_each(|(k, _)| {
-                    c.env_remove(k);
-                });
-                let _ = c.spawn();
+                let _ = plain(windows_dir().join("explorer.exe")).spawn();
             }
             there = until(Duration::from_secs(12), back);
         }
@@ -134,8 +189,16 @@ pub fn bring_back() {
         let _ = CloseHandle(turn);
     }
 }
-fn explorer() -> PathBuf {
-    PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| r"C:\Windows".into())).join("explorer.exe")
+fn windows_dir() -> PathBuf {
+    PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| r"C:\Windows".into()))
+}
+/// Without our own variables, which every program it starts would inherit.
+fn plain(exe: PathBuf) -> std::process::Command {
+    let mut c = std::process::Command::new(exe);
+    std::env::vars_os().filter(|(k, _)| k.to_string_lossy().starts_with("SMOOTH_")).for_each(|(k, _)| {
+        c.env_remove(k);
+    });
+    c
 }
 
 /// How far windows may go: up to the bar, or everywhere with a height of 0. Otherwise Explorer sees to that.
@@ -411,16 +474,20 @@ thread_local!(static SCENE: RefCell<Option<Scene>> = const { RefCell::new(None) 
 fn places_file() -> PathBuf {
     data_dir().join("desk.json")
 }
+/// The wallpaper of each screen, seen from the corner of all.
+fn pictures(at: (i32, i32)) -> Vec<(i32, i32, Pixels)> {
+    let part = |m: &Monitor| (m.x - at.0, m.y - at.1, wallpaper::pixels(&wallpaper::current(m.x + m.w / 2, m.y + m.h / 2), m.w as u32, m.h as u32));
+    monitors().iter().map(part).collect()
+}
 fn scene() -> Scene {
     let all = monitors();
     let (x, y) = (all.iter().map(|m| m.x).min().unwrap_or(0), all.iter().map(|m| m.y).min().unwrap_or(0));
     let (r, b) = (all.iter().map(|m| m.x + m.w).max().unwrap_or(1), all.iter().map(|m| m.y + m.h).max().unwrap_or(1));
-    let part = |m: &Monitor| (m.x - x, m.y - y, wallpaper::pixels(&wallpaper::current(m.x + m.w / 2, m.y + m.h / 2), m.w as u32, m.h as u32));
     let scale = all.iter().find(|m| m.primary).map_or(1.0, |m| m.scale);
     let mut s = Scene {
         at: (x, y),
         size: (r - x, b - y),
-        parts: all.iter().map(part).collect(),
+        parts: pictures((x, y)),
         icons: desk::items(scale),
         places: vec![],
         grid: Default::default(),
@@ -556,11 +623,15 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     show(v);
                 }
             }
-            WM_CTLCOLOREDIT => return rename::colours(w),
+            WM_CTLCOLOREDIT => return rename::colours(w, true),
             // The bar came, went or changed its height.
             WM_SETTINGCHANGE if w.0 == SPI_SETWORKAREA.0 as usize => {
                 SCENE.with_borrow_mut(|s| s.iter_mut().for_each(Scene::place));
                 view(h).into_iter().for_each(show);
+            }
+            WM_SETTINGCHANGE if w.0 == SPI_SETDESKWALLPAPER.0 as usize => {
+                SCENE.with_borrow_mut(|s| s.iter_mut().for_each(|s| s.parts = pictures(s.at)));
+                let _ = InvalidateRect(Some(h), None, false);
             }
             // Alt+F4 on the desktop.
             WM_CLOSE => {}
@@ -647,7 +718,14 @@ unsafe extern "system" fn icons(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESUL
                 }),
                 VK_F2 => ask_name(h),
                 VK_DELETE => {
-                    let _ = desk::delete(h, &paths(), crate::util::pressed(VK_SHIFT));
+                    let _ = desk::command(h, &paths(), s!("delete"), crate::util::pressed(VK_SHIFT));
+                }
+                k @ (VK_C | VK_X | VK_V) if crate::util::pressed(VK_CONTROL) => {
+                    let _ = match k {
+                        VK_C => desk::command(h, &paths(), s!("copy"), false),
+                        VK_X => desk::command(h, &paths(), s!("cut"), false),
+                        _ => desk::paste(h),
+                    };
                 }
                 VK_A if crate::util::pressed(VK_CONTROL) => change(h, |s| s.chosen = (0..s.places.len()).collect()),
                 _ => {}
@@ -694,7 +772,7 @@ fn desktop() -> Option<Sender<Sender<bool>>> {
         let _ = ready.send(());
         let Ok(answer) = shown.recv() else { return };
         let Ok(h) = CreateWindowExW(WS_EX_TOOLWINDOW, CLASS, w!("Program Manager"), WS_POPUP, at.0, at.1, size.0, size.1, None, None, Some(hi.into()), None) else { return };
-        let Some(v) = add_view(h, hi.into(), size).filter(|_| set_shell_window(h)) else {
+        let Some(v) = add_view(h, hi.into(), size).filter(|_| set_shell_window(h) || host().is_some()) else {
             let _ = DestroyWindow(h);
             return;
         };
@@ -757,6 +835,21 @@ mod tests {
         }
     }
     #[test]
+    fn only_the_one_of_windows_is_the_host() {
+        assert!(is_host(r"C:\WINDOWS\System32\ShellAppRuntime.exe"));
+        assert!(!is_host(r"C:\Windows\explorer.exe") && !is_host(r"C:\Temp\ShellAppRuntime.exe"));
+    }
+    #[test]
+    fn a_living_copy_of_ours_is_known_by_its_host() {
+        let mut c = std::process::Command::new("ping").args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let by = wins::started_by(c.id());
+        let _ = c.kill();
+        let _ = c.wait();
+        assert_eq!(by, crate::util::process_path(std::process::id()));
+        assert!(wins::is_ours(r"C:\X\Lasur.exe") && wins::is_ours(r"C:\X\leiste.old2.exe") && wins::is_ours(r"C:\X\lasur.old.exe"));
+        assert!(!wins::is_ours(r"C:\Lasur\explorer.exe") && !wins::is_ours(r"C:\X\leistengrafik.exe"));
+    }
+    #[test]
     fn windows_end_at_the_bar() {
         let m = Monitor { id: 1, name: String::new(), x: 0, y: -1440, w: 2560, h: 1440, scale: 1.0, primary: false };
         let area = |top, h| {
@@ -774,7 +867,7 @@ mod tests {
         std::thread::spawn(|| unsafe {
             let d = CreateDesktopW(w!("LeisteTest"), None, None, Default::default(), GENERIC_ALL.0, None).unwrap();
             SetThreadDesktop(d).unwrap();
-            let window = |ex, style| CreateWindowExW(ex, w!("STATIC"), w!("Leiste test"), style, 50, 50, 400, 300, None, None, None, None).unwrap();
+            let window = |ex, style| CreateWindowExW(ex, w!("STATIC"), w!("Lasur test"), style, 50, 50, 400, 300, None, None, None, None).unwrap();
             assert!(set_shell_window(window(WS_EX_TOOLWINDOW, WS_POPUP)));
             let h = window(WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW | WS_VISIBLE);
             let _ = ShowWindow(h, SW_MINIMIZE);

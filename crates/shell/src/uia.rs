@@ -156,6 +156,38 @@ pub fn publish(a: &App) {
         CHOSEN.set(chosen);
     }
 }
+/// A place in a window that is not a screen of the bar.
+pub struct Thing {
+    pub id: usize,
+    pub name: String,
+    pub role: Role,
+    pub r: Rect,
+}
+/// The number of the nth thing in a group, and back.
+pub fn number(group: usize, n: usize) -> usize {
+    group << 20 | n.min(GROUP - 1)
+}
+pub fn number_of(id: usize) -> (usize, usize) {
+    (id >> 20, id & 0xfffff)
+}
+/// What such a window shows now: its groups with their numbers, and which thing has the keyboard.
+pub fn show(win: isize, origin: (i32, i32), groups: Vec<(usize, String, Rect, Vec<Thing>)>, focus: Option<usize>) {
+    let mut out = Snap { origin, focus: focus.unwrap_or(0), ..Default::default() };
+    for (group, name, r, things) in groups {
+        let group = group << 20 | GROUP;
+        let node = |id, parent, name, role, r| Node { id, parent, name, role, r, value: 0.0, text: None, secret: false, hidden: false };
+        out.nodes.push(node(group, 0, name, None, r));
+        out.nodes.extend(things.into_iter().map(|t| node(t.id, group, t.name, Some(t.role), t.r)));
+    }
+    SNAPS.with_borrow_mut(|s| s.insert(win, Rc::new(out)));
+}
+/// The keyboard is on this thing now.
+pub fn moved_to(win: isize, id: usize) {
+    let it: IRawElementProviderSimple = Item { win, id }.into();
+    unsafe {
+        let _ = UiaRaiseAutomationEvent(&it, UIA_AutomationFocusChangedEventId);
+    }
+}
 /// Say something that has no place of its own, such as a notification.
 pub fn announce(a: &App, text: &str) {
     if text.is_empty() || !listening() {
@@ -168,7 +200,7 @@ pub fn announce(a: &App, text: &str) {
         }
     }
 }
-fn listening() -> bool {
+pub fn listening() -> bool {
     unsafe { UiaClientsAreListening().as_bool() }
 }
 /// The keyboard is somewhere else now.
@@ -309,9 +341,9 @@ impl IRawElementProviderSimple_Impl for Item_Impl {
     fn GetPatternProvider(&self, p: UIA_PATTERN_ID) -> Result<IUnknown> {
         let role = self.get(|n| n.role)?;
         match (p, role) {
-            (UIA_InvokePatternId, Some(Role::Button | Role::Radio(_))) => IInvokeProvider::from(self.again()).cast(),
+            (UIA_InvokePatternId, Some(Role::Button | Role::Radio(_) | Role::Row(_))) => IInvokeProvider::from(self.again()).cast(),
             (UIA_TogglePatternId, Some(Role::Toggle(_))) => IToggleProvider::from(self.again()).cast(),
-            (UIA_SelectionItemPatternId, Some(Role::Radio(_))) => ISelectionItemProvider::from(self.again()).cast(),
+            (UIA_SelectionItemPatternId, Some(Role::Radio(_) | Role::Row(_))) => ISelectionItemProvider::from(self.again()).cast(),
             (UIA_RangeValuePatternId, Some(Role::Slider)) => IRangeValueProvider::from(self.again()).cast(),
             (UIA_ValuePatternId, Some(Role::Field)) => IValueProvider::from(self.again()).cast(),
             _ => nothing(),
@@ -327,6 +359,7 @@ impl IRawElementProviderSimple_Impl for Item_Impl {
                     Some(Role::Button) => UIA_ButtonControlTypeId,
                     Some(Role::Toggle(_)) => UIA_CheckBoxControlTypeId,
                     Some(Role::Radio(_)) => UIA_RadioButtonControlTypeId,
+                    Some(Role::Row(_)) => UIA_ListItemControlTypeId,
                     Some(Role::Slider) => UIA_SliderControlTypeId,
                     Some(Role::Field) => UIA_EditControlTypeId,
                 }
@@ -412,7 +445,7 @@ impl ISelectionItemProvider_Impl for Item_Impl {
         Ok(())
     }
     fn IsSelected(&self) -> Result<BOOL> {
-        self.get(|n| BOOL::from(n.role == Some(Role::Radio(true))))
+        self.get(|n| BOOL::from(matches!(n.role, Some(Role::Radio(true) | Role::Row(true)))))
     }
     fn SelectionContainer(&self) -> Result<IRawElementProviderSimple> {
         nothing()

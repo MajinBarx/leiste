@@ -154,7 +154,7 @@ impl Drop for Transport {
 
 const TICKS: f64 = 1e7;
 
-fn cover(r: &IRandomAccessStreamReference) -> Option<Pixels> {
+pub(crate) fn cover(r: &IRandomAccessStreamReference) -> Option<Pixels> {
     let s = r.OpenReadAsync().ok()?.join().ok()?;
     let n = s.Size().ok()?;
     if n == 0 || n > 20_000_000 {

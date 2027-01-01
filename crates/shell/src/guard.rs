@@ -107,11 +107,7 @@ pub fn watch_alone(pid: u32, minutes: u32) {
             if why.0 == WAIT_OBJECT_0.0 + 1 {
                 end = later(end, Instant::now());
             }
-            let (mut m, mut pressed) = (MSG::default(), false);
-            while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
-                pressed |= m.message == WM_HOTKEY;
-            }
-            if pressed {
+            if keys() {
                 break;
             }
         }
@@ -126,6 +122,18 @@ pub fn watch_alone(pid: u32, minutes: u32) {
         let _ = CloseHandle(p);
     }
     alone::bring_back();
+    start_usual();
+}
+/// Whether the keys that bring Explorer back have been pressed since the last question.
+pub fn keys() -> bool {
+    let (mut m, mut pressed) = (MSG::default(), false);
+    while unsafe { PeekMessageW(&mut m, None, 0, 0, PM_REMOVE) }.as_bool() {
+        pressed |= m.message == WM_HOTKEY;
+    }
+    pressed
+}
+/// Start the copy that runs beside Explorer, unless there is one.
+pub fn start_usual() {
     if !running() {
         let usual = Some(crate::install::installed()).filter(|p| p.is_file()).or_else(|| std::env::current_exe().ok());
         if let Some(exe) = usual {
@@ -184,7 +192,7 @@ fn name() -> HSTRING {
     let id = util::data_dir().to_string_lossy().to_lowercase().bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
     HSTRING::from(format!("Local\\SmoothShell-{id:016x}"))
 }
-fn running() -> bool {
+pub fn running() -> bool {
     unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &name()).map(|m| CloseHandle(m)).is_ok() }
 }
 /// `true` when this is the only instance using this data folder.

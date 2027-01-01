@@ -4,6 +4,7 @@ use crate::util::{process_path, take};
 use crate::Post;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::Mutex;
 use std::time::Duration;
 use windows::core::*;
 use windows::Win32::Devices::Properties::DEVPKEY_Device_FriendlyName;
@@ -179,22 +180,108 @@ fn sessions(d: &IMMDevice) -> Vec<Session> {
     out
 }
 
+/// One input and who listens to it.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Input {
+    pub id: String,
+    /// A microphone, and not the output of a mixer that only looks like one.
+    pub real: bool,
+    pub muted: bool,
+    /// Program paths, without the parts of Windows.
+    pub by: Vec<String>,
+}
+fn input(d: &IMMDevice) -> Result<Input> {
+    unsafe {
+        let form = d.OpenPropertyStore(STGM_READ)?.GetValue(&PKEY_AudioEndpoint_FormFactor).ok().and_then(|v| u32::try_from(&v).ok()).map(|v| EndpointFormFactor(v as i32));
+        let by = sessions(d).into_iter().filter(|s| s.playing && !s.exe.is_empty() && !crate::privacy::of_windows(&s.exe)).map(|s| s.exe);
+        Ok(Input {
+            id: take(d.GetId()?),
+            real: form.is_some_and(|f| f == Microphone || f == Headset),
+            by: by.collect(),
+            muted: d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None)?.GetMute()?.as_bool(),
+        })
+    }
+}
+fn inputs(e: &IMMDeviceEnumerator) -> Vec<IMMDevice> {
+    unsafe {
+        let Ok(all) = e.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE) else { return vec![] };
+        (0..all.GetCount().unwrap_or(0)).filter_map(|i| all.Item(i).ok()).collect()
+    }
+}
+/// The inputs we have muted, so that the way back is still offered when nobody listens any more.
+static MUTED: Mutex<Vec<String>> = Mutex::new(vec![]);
+/// What muting is about: the microphones in use, or other inputs if there are none, or else what we have muted.
+fn meant<'a>(all: &'a [Input], ours: &[String]) -> Vec<&'a Input> {
+    let used = |real: bool| all.iter().filter(|i| !i.by.is_empty() && (i.real || !real)).collect::<Vec<_>>();
+    [used(true), used(false)].into_iter().find(|v| !v.is_empty()).unwrap_or_else(|| all.iter().filter(|i| ours.contains(&i.id)).collect())
+}
+/// Who is to be told about in the pill and whether they hear nothing. `None`: there is nothing to say.
+pub fn listener(all: &[Input]) -> Option<(String, bool)> {
+    let ours = MUTED.lock().unwrap();
+    let meant = meant(all, &ours);
+    let muted = !meant.is_empty() && meant.iter().all(|i| i.muted);
+    // shortcut: whoever listens to more than two inputs at once is taken for a mixer, which always does. Name them if that is not enough.
+    let mixer = |exe: &String| all.iter().filter(|i| i.by.contains(exe)).count() > 2;
+    match all.iter().flat_map(|i| &i.by).find(|e| !mixer(e)) {
+        Some(e) => Some((e.clone(), muted)),
+        None => (muted && meant.iter().any(|i| ours.contains(&i.id))).then(|| (String::new(), true)),
+    }
+}
+/// `Ears` hears of it, whoever does it.
+pub fn mute_microphone(on: bool) {
+    crate::util::thread("microphone", move || {
+        let Ok(e) = enumerator() else { return };
+        let all: Vec<_> = inputs(&e).into_iter().filter_map(|d| input(&d).ok().map(|i| (d, i))).collect();
+        let list: Vec<Input> = all.iter().map(|a| a.1.clone()).collect();
+        let mut ours = MUTED.lock().unwrap();
+        let mut ids: Vec<String> = meant(&list, &ours).iter().map(|i| i.id.clone()).collect();
+        if on {
+            ours.extend(list.iter().filter(|i| ids.contains(&i.id) && !i.muted).map(|i| i.id.clone()));
+        } else {
+            ids.append(&mut ours);
+        }
+        drop(ours);
+        for (d, _) in all.iter().filter(|a| ids.contains(&a.1.id)) {
+            unsafe {
+                if let Ok(v) = d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
+                    let _ = v.SetMute(on, std::ptr::null());
+                }
+            }
+        }
+    });
+}
+
+/// Hears of muting only. Many programs keep adjusting how loud a microphone is.
+#[implement(IAudioEndpointVolumeCallback)]
+struct MuteListener(AtomicU32, IMMNotificationClient);
+impl IAudioEndpointVolumeCallback_Impl for MuteListener_Impl {
+    fn OnNotify(&self, d: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> Result<()> {
+        let Some(d) = (unsafe { d.as_ref() }) else { return Ok(()) };
+        let muted = d.bMuted.as_bool() as u32;
+        if self.0.swap(muted, Relaxed) != muted {
+            unsafe { self.1.OnDeviceAdded(None)? };
+        }
+        Ok(())
+    }
+}
+
 /// Tracks which programs use a microphone.
 pub struct Ears {
     e: IMMDeviceEnumerator,
     listener: ComObject<Listener>,
     /// Our event subscriptions. Must be kept alive, and renewed on each call to `recording`.
     held: Vec<(IAudioSessionManager2, Vec<Control>)>,
+    muting: Vec<(IAudioEndpointVolume, IAudioEndpointVolumeCallback)>,
 }
 impl Ears {
     /// `changed` is called on other threads and must return at once. After it, ask `recording` again.
     pub fn new(changed: impl Fn() + 'static) -> Result<Ears> {
-        let ears = Ears { e: enumerator()?, listener: ComObject::new(Listener(Box::new(changed))), held: vec![] };
+        let ears = Ears { e: enumerator()?, listener: ComObject::new(Listener(Box::new(changed))), held: vec![], muting: vec![] };
         unsafe { ears.e.RegisterEndpointNotificationCallback(&ears.listener.to_interface::<IMMNotificationClient>())? };
         Ok(ears)
     }
     /// Register before reading so we don't miss any events.
-    pub fn recording(&mut self) -> Vec<String> {
+    pub fn recording(&mut self) -> Vec<Input> {
         let (on_new, on_state): (IAudioSessionNotification, IAudioSessionEvents) = (self.listener.to_interface(), self.listener.to_interface());
         let mut out = vec![];
         unsafe {
@@ -202,20 +289,26 @@ impl Ears {
                 let _ = m.UnregisterSessionNotification(&on_new);
                 list.iter().for_each(|c| drop(c.0.UnregisterAudioSessionNotification(&on_state)));
             }
-            let Ok(all) = self.e.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE) else { return out };
-            for d in (0..all.GetCount().unwrap_or(0)).filter_map(|i| all.Item(i).ok()) {
+            for (v, on_mute) in self.muting.drain(..) {
+                let _ = v.UnregisterControlChangeNotify(&on_mute);
+            }
+            for d in inputs(&self.e) {
                 let Ok(m) = d.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else { continue };
                 let _ = m.RegisterSessionNotification(&on_new);
                 // Looks unused, but Windows only reports new sessions after we've counted the existing ones...
                 let _ = m.GetSessionEnumerator().and_then(|l| l.GetCount());
                 let list = controls(&d).unwrap_or_default();
                 list.iter().for_each(|c| drop(c.0.RegisterAudioSessionNotification(&on_state)));
-                out.extend(sessions(&d).into_iter().filter(|s| s.playing && !s.exe.is_empty()).map(|s| s.exe));
                 self.held.push((m, list));
+                if let Ok(v) = d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
+                    // Neither muted nor not, so that the first word of it always counts.
+                    let on_mute: IAudioEndpointVolumeCallback = MuteListener(AtomicU32::new(2), self.listener.to_interface()).into();
+                    let _ = v.RegisterControlChangeNotify(&on_mute);
+                    self.muting.push((v, on_mute));
+                }
+                out.extend(input(&d));
             }
         }
-        out.sort();
-        out.dedup();
         out
     }
 }
@@ -572,6 +665,24 @@ mod tests {
         let mut d = Dance::default();
         let v = (0..90).filter_map(|_| d.step([-55.0; BANDS])).last().unwrap();
         assert!(v[0] < 0.3, "{v:?}");
+    }
+    #[test]
+    fn the_microphone_is_muted_and_not_the_mixer() {
+        let i = |id: &str, real, muted, by: &[&str]| Input { id: id.into(), real, muted, by: by.iter().map(|s| s.to_string()).collect() };
+        let ids = |all: &[Input], ours: &[String]| meant(all, ours).iter().map(|i| i.id.clone()).collect::<Vec<_>>();
+        // A mixer listens to everything, and the call to one of its outputs.
+        let mut all = vec![i("mic", true, false, &["mixer"]), i("chat", false, false, &["mixer", "call"]), i("stream", false, false, &["mixer"])];
+        assert_eq!(ids(&all, &[]), ["mic"]);
+        assert_eq!(listener(&all), Some(("call".into(), false)));
+        all[0].muted = true;
+        assert_eq!(listener(&all), Some(("call".into(), true)));
+        // The call is over. Somebody else has muted it, so that is their business.
+        all[1].by.pop();
+        assert_eq!(listener(&all), None);
+        // Only something that is no microphone is in use.
+        assert_eq!(ids(&[i("mic", true, false, &[]), i("chat", false, false, &["call"])], &[]), ["chat"]);
+        // Nobody listens any more, but the way back stays.
+        assert_eq!(ids(&[i("mic", true, true, &[]), i("chat", false, false, &[])], &["mic".into()]), ["mic"]);
     }
     #[test]
     fn the_player_decides_which_output() {
